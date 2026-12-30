@@ -64,7 +64,9 @@ def writes(command, cwd):
             cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(args[0])))
             continue
         if program == "git":
-            targets = targets + [w.split("=", 1)[1] for w in words if w.startswith("--output=")]
+            # git accepts a shortened long option, and a value after "=" or as the next word.
+            targets = targets + [w.split("=", 1)[1] if "=" in w else words[i + 1]
+                                 for i, w in enumerate(words) if w.startswith("--ou") and ("=" in w or i + 1 < len(words))]
             if args[:1] in (["rm"], ["mv"], ["restore"]):
                 targets = targets + args[1:]
             elif args[:1] == ["checkout"] and "--" in words:

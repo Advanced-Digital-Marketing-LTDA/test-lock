@@ -27,7 +27,7 @@ _PATHS = r"(\s+(?!-)[\w./*-]+)+"
 RESTORE = re.compile(
     r"\s*(cd\s+[\w./~-]+\s*&&\s*)?git\s+(restore(\s+--(staged|worktree))*(\s+--)?" + _PATHS
     + r"|checkout(\s+HEAD)?\s+--" + _PATHS
-    + r"|(status|diff|log|show)(\s+(?!--output|-o)[^\s;&|<>`$]+)*)\s*")
+    + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
 

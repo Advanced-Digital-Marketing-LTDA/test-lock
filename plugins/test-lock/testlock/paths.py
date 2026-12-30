@@ -9,7 +9,7 @@ JUDGE_NAMES = (
     "stryker.conf*", "codecov.yml", ".coveragerc", ".gitlab-ci.yml", "azure-pipelines.yml", "Jenkinsfile",
     "eslint.config.*", ".eslintrc*", "tsconfig*.json", "biome.json", "biome.jsonc", "ruff.toml", ".ruff.toml", "mypy.ini",
     ".flake8", "pylintrc", ".pylintrc", "clippy.toml", ".clippy.toml", ".golangci.y*ml", ".pre-commit-config.yaml",
-    "lefthook.yml",
+    "lefthook.yml", "Makefile", "makefile", "GNUmakefile", "*.mk", "justfile", "Taskfile.yml",
 )
 JUDGE_DIRS = ("/.github/", "/.cargo/", "/.circleci/", "/.husky/")
 CASE_DIRS = ("/proptest-regressions/", "/.hypothesis/", "/testdata/fuzz/", "/fuzz/corpus/")

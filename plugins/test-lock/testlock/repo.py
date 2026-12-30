@@ -56,6 +56,17 @@ def is_locked(root):
     return heads.returncode == 0
 
 
+COMMANDS = ("setup_command", "test_command", "mutation_command")
+
+
+def command_files(config, tracked):
+    """Scripts the commands call, whether named as a path or as a Python module."""
+    words = {w for name in COMMANDS if name in config
+             for w in re.split(r"[\s;&|<>()'\"=]+", config[name]) if w}
+    named = {os.path.normpath(w) for w in words} | {w.replace(".", "/") + ".py" for w in words}
+    return tuple(sorted(named & tracked))
+
+
 def show(root, ref, path):
     """The file at a commit, or None if it is not there."""
     run = subprocess.run(["git", "-C", checked_root(root), "show", "--end-of-options", f"{checked_ref(ref)}:{path}"], capture_output=True)
@@ -91,7 +102,8 @@ class Repo:
 
     @property
     def judge_globs(self):
-        return tuple(self.config.get("judge_globs", ()))
+        """The config's globs, and every file of the base branch that its commands name."""
+        return tuple(self.config.get("judge_globs", ())) + command_files(self.config, self.tracked(self.base))
 
     def category(self, path):
         return category(path, self.judge_globs)

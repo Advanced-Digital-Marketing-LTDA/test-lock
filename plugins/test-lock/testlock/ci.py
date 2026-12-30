@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 from .paths import category
-from .repo import CONFIG, checked_ref, git, show
+from .repo import CONFIG, checked_ref, command_files, git, show
 
 # What decides whether a change passes. Inline tests in product files are guarded by the change check instead.
 DECIDES = ("test", "case", "snapshot", "judge")
@@ -31,7 +31,8 @@ def run(job, root, base):
         return 1
     config = json.loads(text)
     if job == "tests":
-        restore(root, base, tuple(config["judge_globs"]))
+        tracked = set(git(root, "ls-tree", "-r", "-z", "--name-only", checked_ref(base)).split("\0"))
+        restore(root, base, tuple(config["judge_globs"]) + command_files(config, tracked))
     names = ["test_command" if job == "tests" else "mutation_command"]
     if "setup_command" in config:
         names.insert(0, "setup_command")

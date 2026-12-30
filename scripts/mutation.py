@@ -34,6 +34,8 @@ also_copy=
     testlock
     tests
     plugins
+    templates
+    run.py
 pytest_add_cli_args_test_selection=tests
 """
 
@@ -44,6 +46,8 @@ def main():
         skip = shutil.ignore_patterns("__pycache__", ".hypothesis")
         shutil.copytree(ROOT / "plugins" / "test-lock" / "testlock", work / "testlock", ignore=skip)
         shutil.copytree(ROOT / "plugins", work / "plugins", ignore=skip)
+        shutil.copytree(ROOT / "plugins" / "test-lock" / "templates", work / "templates")
+        shutil.copy(ROOT / "plugins" / "test-lock" / "run.py", work / "run.py")
         shutil.copytree(ROOT / "tests", work / "tests", ignore=skip)
         (work / "tests" / "conftest.py").write_text(CONFTEST)
         (work / "setup.cfg").write_text(CONFIG)
