@@ -15,7 +15,14 @@ def test_the_script_after_a_switch_is_locked_and_its_input_is_not(a, b, switch):
     assert command_files({"test_command": f"bash {switch} {script} {source}"}, {script, source}) == (script,)
 
 
-OPTIONS = (st.sampled_from(["--input", "--trace-uncaught"]) | names.map("--{}".format)
+@given(a=names, b=names, python=st.sampled_from(["python", "python3"]))
+def test_the_module_python_runs_is_locked_and_its_input_is_not(a, b, python):
+    # rule: R-lock-3
+    script, source = f"ci/{a}.py", f"src/{b}.py"
+    assert command_files({"test_command": f"{python} -m ci.{a} {source}"}, {script, source}) == (script,)
+
+
+OPTIONS = (st.sampled_from(["--input", "--trace-uncaught", "-e", "-m", "-u", "-x"]) | names.map("--{}".format)
            | st.sampled_from(ascii_lowercase).map("-{}".format))
 
 

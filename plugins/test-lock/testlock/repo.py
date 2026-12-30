@@ -66,8 +66,11 @@ SETTINGS = (".cfg", ".conf", ".ini", ".json", ".toml", ".txt", ".yaml", ".yml")
 LOADERS = ("-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--rcfile",
            "--init-file", "--config", "BASH_ENV")
 # Options that take no value, with every --no one. After any other, the next word may be its value or the script.
-SWITCHES = ("--", "-e", "-m", "-u", "-x", "--posix", "--login", "--verbose", "--quiet", "--strict", "--expose-gc",
-            "--enable-source-maps", "--trace-warnings", "--allow-all")
+SWITCHES = ("--", "--posix", "--login", "--verbose", "--quiet", "--strict", "--expose-gc", "--enable-source-maps",
+            "--trace-warnings", "--allow-all")
+# Short options that run no value of their own, trusted only after the program that reads them so.
+SHORT_SWITCHES = {**dict.fromkeys(("sh", "bash", "dash", "zsh"), ("-e", "-u", "-x")),
+                  **dict.fromkeys(("python", "python3"), ("-m", "-u"))}
 
 
 def _named(command, folder=""):
@@ -109,8 +112,9 @@ def command_files(config, tracked):
 
 
 def _scripts(named, tracked):
-    found, held, loading, valued = set(), set(), False, False
+    found, held, loading, valued, short = set(), set(), False, False, ()
     for word, patterns in named:
+        short = short or SHORT_SWITCHES.get(os.path.basename(word), ())
         if patterns is None:
             return found
         matched = {f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)}
@@ -118,7 +122,7 @@ def _scripts(named, tracked):
         loads = loading or bool(joined) and option in LOADERS
         loading = word in LOADERS
         unsure = valued
-        valued = word.startswith("-") and not (joined or word.startswith("--no") or word in SWITCHES)
+        valued = word.startswith("-") and not (joined or word.startswith("--no") or word in SWITCHES + short)
         if loads or unsure:
             found |= matched
         elif joined or word.startswith("-"):
