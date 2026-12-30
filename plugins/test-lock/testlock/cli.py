@@ -3,10 +3,27 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 
 from . import ci, evidence, guard, hooks, install, proof, watch
 from .catalog import report
 from .repo import CONFIG, Repo, git
+
+
+def scratch():
+    """The temporary folders, the only places a job's own records and cases live."""
+    return [tempfile.gettempdir(), os.environ.get("RUNNER_TEMP")]
+
+
+def within(folder, roots, itself=False):
+    """The real path of a folder named on the command line, which has to be below one of these roots.
+
+    An agent can write the argument, and some commands empty the folder or change its permissions."""
+    real = os.path.realpath(folder)
+    for root in (os.path.realpath(r) for r in roots if r):
+        if real.startswith(os.path.join(root, "")) or itself and real == root:
+            return real
+    sys.exit(f"test-lock: {folder} is outside the folders this command may use.")
 
 
 def main(argv=None):
@@ -49,7 +66,8 @@ def main(argv=None):
         print(report(found) if found else "test-lock: no weakened or fake tests found.")
         return 1 if found else 0
     if args.command == "proof":
-        summary = proof.check(args.directory, args.base, args.head)
+        folder = within(args.directory, [os.getcwd(), *scratch()], itself=True)
+        summary = proof.check(folder, args.base, args.head)
         print(f"test-lock: {summary['verdict']}", file=sys.stderr)
         for problem in summary["problems"]:
             print(f"  {problem['kind']}: {problem['id']}", file=sys.stderr)
@@ -58,14 +76,14 @@ def main(argv=None):
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
-        return ci.run(args.job, root, args.base, args.evidence)
+        return ci.run(args.job, root, args.base, args.evidence and within(args.evidence, scratch()))
     if args.command == "summary":
-        return evidence.summarize(root, args.evidence)
+        return evidence.summarize(root, within(args.evidence, scratch()))
     if args.command == "watch":
         with open(os.path.join(root, CONFIG)) as handle:
             return watch.run(json.load(handle))
     if args.command == "cases":
-        return ci.cases(root, args.base, args.head, args.cases)
+        return ci.cases(root, args.base, args.head, within(args.cases, scratch()))
     if args.command == "guard":
         if not guard.installed(root):
             print("test-lock: this repository has no .test-lock/run.py. Run install first.", file=sys.stderr)
