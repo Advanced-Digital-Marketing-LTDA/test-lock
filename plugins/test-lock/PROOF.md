@@ -59,3 +59,11 @@ The deliberate breaks, one row each. Needed when the plan lists breaks.
 `strict_score` is caught / (caught + survived + timeout) and is the one that must reach `min_score`. `score` also counts timeouts as caught, as mutation tools do. Build errors and invalid breaks are counted apart.
 
 An exception allows its test or break to be missing, or not to pass, until its end date.
+
+A report may carry more fields, which are kept as recorded.
+
+## The records test-lock's own jobs leave
+
+`test-lock base tests`, `test-lock merge tests` and `test-lock mutation` each record their verdict, tool versions, lockfile and artifact digests (`files`) and, on failure, the end of their output with tokens and email addresses removed. `test-lock summary` judges the run from those records. A mutation command can add its planned breaks as `breaks.json` (the `breaks` object of the plan) and their results as `faults.json` (`{"results": [...]}`) in `$TEST_LOCK_EVIDENCE`, and the summary counts them. Exceptions come from `exceptions` in the base branch's `.test-lock/config.json`.
+
+Job evidence is kept 30 days and summaries 90.

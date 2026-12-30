@@ -1,12 +1,12 @@
-"""Commands: hook <event>, check, ci <job>, proof, pre-push, guard, install."""
+"""Commands: hook <event>, check, ci <job>, cases, proof, summary, watch, pre-push, guard, install."""
 import argparse
 import json
 import os
 import sys
 
-from . import ci, guard, hooks, install, proof
+from . import ci, evidence, guard, hooks, install, proof, watch
 from .catalog import report
-from .repo import Repo, git
+from .repo import CONFIG, Repo, git
 
 
 def main(argv=None):
@@ -19,12 +19,19 @@ def main(argv=None):
     checking.add_argument("--base", required=True)
     checking.add_argument("--head", required=True)
     running = commands.add_parser("ci")
-    running.add_argument("job", choices=["tests", "mutation"])
+    running.add_argument("job", choices=evidence.JOBS)
     running.add_argument("--base", required=True)
+    running.add_argument("--evidence", help="folder that receives this job's record")
+    private = commands.add_parser("cases")
+    private.add_argument("--base", required=True)
+    private.add_argument("--head", required=True)
+    private.add_argument("--cases", required=True, help="directory holding the private cases")
     proving = commands.add_parser("proof")
     proving.add_argument("directory", help="folder holding plan.json, executed.json and faults.json")
     proving.add_argument("--base", help="commit the base branch is at now")
     proving.add_argument("--head", help="commit the change is at now")
+    commands.add_parser("summary").add_argument("--evidence", required=True, help="folder holding the jobs' records")
+    commands.add_parser("watch")
     commands.add_parser("pre-push")
     commands.add_parser("guard")
     install.arguments(commands.add_parser("install"))
@@ -51,7 +58,14 @@ def main(argv=None):
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
-        return ci.run(args.job, root, args.base)
+        return ci.run(args.job, root, args.base, args.evidence)
+    if args.command == "summary":
+        return evidence.summarize(root, args.evidence)
+    if args.command == "watch":
+        with open(os.path.join(root, CONFIG)) as handle:
+            return watch.run(json.load(handle))
+    if args.command == "cases":
+        return ci.cases(root, args.base, args.head, args.cases)
     if args.command == "guard":
         if not guard.installed(root):
             print("test-lock: this repository has no .test-lock/run.py. Run install first.", file=sys.stderr)
