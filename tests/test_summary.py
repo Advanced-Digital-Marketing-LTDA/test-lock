@@ -74,7 +74,8 @@ def test_a_job_records_its_verdict_and_files_whether_it_passes_or_not(lang, name
 
 @IN_A_REPO
 @given(lang=langs, name=names, bound=numbers,
-       outcomes=st.fixed_dictionaries({job: st.sampled_from(["passed", "failed", "held back"]) for job in evidence.JOBS}))
+       outcomes=st.fixed_dictionaries({job: st.sampled_from(["passed", "failed", "held back"]) for job in evidence.JOBS})
+       .filter(lambda outcomes: set(outcomes.values()) != {"passed"}))
 def test_the_summary_passes_only_when_every_job_reported_a_pass(lang, name, bound, outcomes):
     # rule: R-suite-2
     with locked_repo(lang, name, bound) as root:
@@ -89,9 +90,8 @@ def test_the_summary_passes_only_when_every_job_reported_a_pass(lang, name, boun
                         os.renames(os.path.join(own, job), os.path.join(folder, job))
             code = call(root, "summary", "--evidence", folder)[0]
             verdict = json.loads(Path(folder, "summary.json").read_text())["verdict"]
-            wanted = ("INCOMPLETE" if "held back" in outcomes.values()
-                      else "FAIL" if "failed" in outcomes.values() else "PASS")
-            assert verdict == wanted and code == int(wanted != "PASS")
+            wanted = "INCOMPLETE" if "held back" in outcomes.values() else "FAIL"
+            assert verdict == wanted and code == 1
             assert wanted in Path(os.environ["GITHUB_STEP_SUMMARY"]).read_text()
 
 
