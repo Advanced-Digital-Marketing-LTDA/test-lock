@@ -1,0 +1,12 @@
+{
+  "name": "test-lock",
+  "description": "Stops coding agents from loosening or faking tests",
+  "owner": { "name": "Advanced Digital Marketing LTDA" },
+  "plugins": [
+    {
+      "name": "test-lock",
+      "source": "./plugins/test-lock",
+      "description": "Refuses loosened, skipped and fake tests while the agent works, and checks them again before push and on GitHub"
+    }
+  ]
+}
