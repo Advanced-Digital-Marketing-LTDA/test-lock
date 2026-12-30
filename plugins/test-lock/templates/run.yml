@@ -1,4 +1,4 @@
-# Runs the pull request's code: the base branch's tests against it, and mutation tests. Required checks.
+# Runs the pull request's code: the base branch's tests against it, and mutation tests with the base branch's scripts.
 name: test-lock run
 on:
   pull_request:

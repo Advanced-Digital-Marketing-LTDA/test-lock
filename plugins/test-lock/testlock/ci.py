@@ -11,10 +11,10 @@ from .repo import CONFIG, checked_ref, command_files, git, show
 DECIDES = ("test", "case", "snapshot", "judge")
 
 
-def restore(root, base, judge_globs):
-    """Put the base branch's tests, saved cases, snapshots and test settings over the checked-out change."""
+def restore(root, base, judge_globs, kinds):
+    """Put the base branch's files of these kinds over the checked-out change."""
     def deciding(*args):
-        return {p for p in git(root, *args).split("\0") if p and category(p, judge_globs) in DECIDES}
+        return {p for p in git(root, *args).split("\0") if p and category(p, judge_globs) in kinds}
 
     old = deciding("ls-tree", "-r", "-z", "--name-only", checked_ref(base))
     for path in deciding("ls-files", "-z") - old:
@@ -30,9 +30,10 @@ def run(job, root, base):
         print(f"test-lock: the base branch has no {CONFIG}; merge the installation first.", file=sys.stderr)
         return 1
     config = json.loads(text)
-    if job == "tests":
-        tracked = set(git(root, "ls-tree", "-r", "-z", "--name-only", checked_ref(base)).split("\0"))
-        restore(root, base, tuple(config["judge_globs"]) + command_files(config, tracked))
+    tracked = set(git(root, "ls-tree", "-r", "-z", "--name-only", checked_ref(base)).split("\0"))
+    judge_globs = tuple(config["judge_globs"]) + command_files(config, tracked)
+    # Mutation runs the change's new tests, with the base branch's scripts and settings.
+    restore(root, base, judge_globs, DECIDES if job == "tests" else ("judge",))
     names = ["test_command" if job == "tests" else "mutation_command"]
     if "setup_command" in config:
         names.insert(0, "setup_command")

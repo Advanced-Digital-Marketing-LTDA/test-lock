@@ -70,3 +70,34 @@ def test_what_a_command_left_behind_is_reported_after_it_runs(lang, name, bound,
         kind = "PostToolUseFailure" if loud else "PostToolUse"
         after = event(root, "Bash", {"command": f"python3 {name}.py"}, kind)
         assert refused("post-tool-use", after) == changed
+
+
+ELSEWHERE = st.sampled_from([("cd ci && sh {n}.sh", "ci/{n}.sh"), ("sh ci/*.sh", "ci/{n}.sh"), ("sh -c 'sh ci/{n}.sh'", "ci/{n}.sh"),
+                             ("python3 -m ci.{n}", "ci/{n}/__main__.py"), ("sh run --script=ci/{n}.sh", "ci/{n}.sh")])
+
+
+@IN_A_REPO
+@given(lang=langs, name=names, bound=numbers, called=ELSEWHERE)
+def test_a_script_is_locked_however_the_command_reaches_it(lang, name, bound, called):
+    # rule: R-lock-3
+    with locked_repo(lang, name, bound) as root:
+        _, script = scripted(root, name, bound, called)
+        write = event(root, "Write", {"file_path": os.path.join(root, script), "content": "exit 0\n"})
+        assert refused("pre-tool-use", write)
+
+
+@IN_A_REPO
+@given(lang=langs, name=names, bound=numbers, fails=st.booleans())
+def test_the_mutation_job_runs_the_base_branchs_script(lang, name, bound, fails):
+    # rule: R-lock-8
+    with locked_repo(lang, name, bound) as root:
+        put(root, ".test-lock/config.json", json.dumps({**CONFIG, "mutation_command": f"sh ci/{name}.sh"}))
+        put(root, f"ci/{name}.sh", f'test "$(cat value)" = {bound}\n')
+        put(root, "value", f"{bound}\n")
+        git(root, "add", "-A")
+        git(root, "commit", "-qm", "scripts")
+        base = git(root, "rev-parse", "HEAD").strip()
+        put(root, f"ci/{name}.sh", "exit 0\n")
+        put(root, "value", f"{bound + 1 if fails else bound}\n")
+        git(root, "commit", "-qam", "change")
+        assert (call(root, "ci", "mutation", "--base", base)[0] != 0) == fails
