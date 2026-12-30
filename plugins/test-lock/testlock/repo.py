@@ -59,15 +59,16 @@ def is_locked(root):
     return heads.returncode == 0
 
 
-COMMANDS = ("setup_command", "test_command", "mutation_command")
-
-
+COMMANDS = ("setup_command", "test_command", "mutation_command", "cases_command")
 # Files a script reads, which a flag may name before the script itself.
 SETTINGS = (".cfg", ".conf", ".ini", ".json", ".toml", ".txt", ".yaml", ".yml")
+# Options whose value the program runs or reads ahead of the script, so it decides what passes too.
+LOADERS = ("-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--rcfile",
+           "--init-file", "--config", "BASH_ENV")
 
 
 def _named(command, folder=""):
-    """For each simple command, one (flag, path patterns) for each word, seen from the folder it runs in.
+    """For each simple command, one (word, path patterns) for each word, seen from the folder it runs in.
     A `sh -c` string is its own commands, and stands in its outer command as a script already found."""
     outer = []
     for words, _, separator in segments(command):
@@ -78,12 +79,11 @@ def _named(command, folder=""):
             for word in words:
                 if " " in word:
                     yield from _named(word, folder)
-                    named.append((False, None))
+                    named.append((word, None))
                     continue
                 module = word.replace(".", "/")
                 forms = (word, word.split("=", 1)[-1], f"{module}.py", f"{module}/__main__.py")
-                named.append((word.startswith("-") or "=" in word,
-                              [os.path.normpath(os.path.join(folder, form)) for form in forms]))
+                named.append((word, [os.path.normpath(os.path.join(folder, form)) for form in forms]))
             yield named
         if separator == "(":
             outer.append(folder)
@@ -95,18 +95,34 @@ def command_files(config, tracked):
     """The scripts the commands call, named as a path, a glob or a Python module.
 
     In each simple command the first tracked file that is not a flag's value is the script. What follows it is
-    its input, which the change is free to edit."""
+    its input, which the change is free to edit. Ahead of the script, the values of LOADERS and settings files
+    are locked too. Another flag's value is locked only when no script follows, as in `run --script=ci/t.sh`."""
     found = set()
     for name in COMMANDS:
         for named in _named(config.get(name, "")):
-            for flag, patterns in named:
-                if patterns is None:
-                    break
-                matched = {f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)}
-                found |= matched
-                if not flag and any(not f.endswith(SETTINGS) for f in matched):
-                    break
+            found |= _scripts(named, tracked)
     return tuple(sorted(found))
+
+
+def _scripts(named, tracked):
+    found, held, loading = set(), set(), False
+    for word, patterns in named:
+        if patterns is None:
+            return found
+        matched = {f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)}
+        option, joined, _ = word.partition("=")
+        loads = loading or bool(joined) and option in LOADERS
+        loading = word in LOADERS
+        if loads:
+            found |= matched
+        elif joined or word.startswith("-"):
+            found |= {f for f in matched if f.endswith(SETTINGS)}
+            held |= matched
+        else:
+            found |= matched
+            if any(not f.endswith(SETTINGS) for f in matched):
+                return found
+    return found | held
 
 
 def show(root, ref, path):

@@ -137,12 +137,15 @@ class _Verdict:
         for what, times in done.items():
             if times > 1:
                 self.evidence("repeated break", what)
-        outcomes = Counter()
+        # An excepted break that was not caught is left out of the score that must be reached, not out of the report.
+        outcomes, enforced = Counter(), Counter()
         for row in faults["results"]:
             if row["outcome"] not in OUTCOMES:
                 self.evidence("no result", row["id"])
             self.timing(row, row["id"])
             outcomes[row["outcome"]] += 1
+            if row["outcome"] == "caught" or row["id"] not in self.excepted:
+                enforced[row["outcome"]] += 1
             if row["outcome"] == "survived":
                 self.counts["survived"] += 1
         for name in ("timeout", "build_error", "invalid"):
@@ -152,7 +155,8 @@ class _Verdict:
             self.evidence("no usable break", "breaks")
             return None, None
         strict = caught / (caught + survived + slow)
-        if strict < spec["min_score"]:
+        judged = enforced["caught"] + enforced["survived"] + enforced["timeout"]
+        if judged and enforced["caught"] / judged < spec["min_score"]:
             self.failed.append({"kind": "mutation score", "id": "breaks"})
         return (caught + slow) / (caught + survived + slow), strict
 

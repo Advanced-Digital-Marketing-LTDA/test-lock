@@ -66,7 +66,9 @@ def test_private_cases_judge_the_change_without_showing_or_leaking_them(lang, na
 def test_private_cases_see_a_file_the_change_leaves_out_of_archives(lang, name, bound, fails):
     # rule: R-lock-8
     with locked_repo(lang, name, bound) as root, locked_repo(lang, name, bound) as vault:
-        config = {"cases_command": f'test "$(cat {name}.value)" = {bound}'}
+        # A file the command itself names is a script, so the private case is what reads the value.
+        put(vault, "private.sh", f'test "$(cat {name}.value)" = {bound}\n')
+        config = {"cases_command": 'sh "$TEST_LOCK_CASES/private.sh"'}
         base = committed(root, config, {f"{name}.value": f"{bound}\n"})
         head = committed(root, config, {f"{name}.value": f"{bound + 1 if fails else bound}\n",
                                         ".gitattributes": f"{name}.value export-ignore\n"})

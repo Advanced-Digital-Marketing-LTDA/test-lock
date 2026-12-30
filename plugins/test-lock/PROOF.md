@@ -58,7 +58,7 @@ The deliberate breaks, one row each. Needed when the plan lists breaks.
 
 `strict_score` is caught / (caught + survived + timeout) and is the one that must reach `min_score`. `score` also counts timeouts as caught, as mutation tools do. Build errors and invalid breaks are counted apart.
 
-An exception allows its test or break to be missing, or not to pass, until its end date.
+An exception allows its test or break to be missing, or not to pass, until its end date. An excepted break that was not caught is left out when `min_score` is applied; the reported scores still count it.
 
 A report may carry more fields, which are kept as recorded.
 

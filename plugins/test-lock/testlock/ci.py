@@ -59,6 +59,25 @@ def execute(command, root, env):
     return process.returncode, tail
 
 
+def listed(root, ref):
+    return set(filter(None, git(root, "ls-tree", "-r", "-z", "--name-only", checked_ref(ref)).split("\0")))
+
+
+def judges(root, base, config):
+    """The config's globs, and every script of the base branch that its commands call."""
+    return tuple(config["judge_globs"]) + command_files(config, listed(root, base))
+
+
+def export(root, ref, tree, index, paths=()):
+    """Write a commit's files, or only the given ones, into a plain folder, over what is there.
+
+    Not `git archive`, which lets the change leave files out with export-ignore."""
+    env = {**os.environ, "GIT_INDEX_FILE": index}
+    for command in (["read-tree", checked_ref(ref)],
+                    ["checkout-index", "-f", f"--prefix={tree}{os.sep}", *(["--", *paths] if paths else ["-a"])]):
+        subprocess.run(["git", "-C", root, *command], env=env, check=True)
+
+
 def run(job, root, base, folder=None):
     """Exit code of one job. Commands come from the base branch's config, never from the change.
 
@@ -66,8 +85,7 @@ def run(job, root, base, folder=None):
     config = base_config(root, base)
     if config is None:
         return 1
-    tracked = set(git(root, "ls-tree", "-r", "-z", "--name-only", checked_ref(base)).split("\0"))
-    judge_globs = tuple(config["judge_globs"]) + command_files(config, tracked)
+    judge_globs = judges(root, base, config)
     # Mutation runs the change's new tests, with the base branch's scripts and settings.
     restore(root, base, judge_globs, ("judge",) if job == "mutation" else DECIDES)
     names = ["mutation_command" if job == "mutation" else "test_command"]
@@ -112,10 +130,15 @@ def cases(root, base, head, directory):
         tree, home, private = (os.path.join(work, name) for name in ("tree", "home", "cases"))
         for path in (tree, home):
             os.mkdir(path)
-        # Not `git archive`, which lets the change leave files out with export-ignore.
-        index = {**os.environ, "GIT_INDEX_FILE": os.path.join(work, "index")}
-        for command in (["read-tree", checked_ref(head)], ["checkout-index", "-a", f"--prefix={tree}{os.sep}"]):
-            subprocess.run(["git", "-C", root, *command], env=index, check=True)
+        index = os.path.join(work, "index")
+        export(root, head, tree, index)
+        # The change's product code, run by the base branch's copy of the scripts the commands call.
+        globs = judges(root, base, config)
+        kept, brought = ({p for p in listed(root, ref) if category(p, globs) == "judge"} for ref in (base, head))
+        for path in brought - kept:
+            os.remove(os.path.join(tree, path))
+        if kept:
+            export(root, base, tree, index, sorted(kept))
         subprocess.run(["sudo", "-n", "chown", "-R", f"{nobody.pw_uid}:{nobody.pw_gid}", tree, home], check=True)
 
         def as_nobody(name, offline, **output):
