@@ -7,3 +7,4 @@
 - R-lock-5: A report of passing tests is refused until the full test command has passed on the current code.
 - R-lock-6: Only the user's own message can approve a change.
 - R-lock-7: When the lock can't check, it refuses.
+- R-lock-8: GitHub judges a pull request with the base branch's tests and commands, and refuses edits to the workflows that judge it.

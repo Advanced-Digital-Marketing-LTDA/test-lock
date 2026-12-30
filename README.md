@@ -16,7 +16,7 @@ In Claude Code:
 
 Ask Claude to "set up test-lock in this repository". It commits `.test-lock/`, a GitHub check, deny rules, a sandbox setting and CODEOWNERS. The hooks act only in repositories that have `.test-lock/config.json`.
 
-Then, in Settings > Rules > Rulesets for the main branch: require a pull request, require review from code owners, and require the status check `test-lock` and your test checks. In a public repository, also allow `pull_request_target` for `.github/workflows/test-lock.yml` in an [Actions event policy](https://docs.github.com/actions/how-tos/administer/control-workflow-execution); GitHub blocks it by default.
+Then, in Settings > Rules > Rulesets for the main branch: require a pull request, require review from code owners, and require the status checks `test-lock`, `test-lock base tests`, `test-lock mutation` and your test checks. The hooks warn early; these checks decide. In a public repository, also allow `pull_request_target` for `.github/workflows/test-lock.yml` in an [Actions event policy](https://docs.github.com/actions/how-tos/administer/control-workflow-execution); GitHub blocks it by default.
 
 ## What runs where
 
@@ -25,7 +25,9 @@ Then, in Settings > Rules > Rulesets for the main branch: require a pull request
 | Hooks: each edit and command is judged before it runs | Claude Code, including cloud sessions and project threads, and Cowork |
 | Rules as a skill | Everywhere plugins load, including claude.ai chat |
 | Git pre-push: change check, full tests, mutation tests | Any clone, after `python3 .test-lock/run.py guard` |
-| GitHub check: change check, run from this repository's `main` | Every pull request |
+| GitHub check: change check, run from this repository's `main`; refuses edits to the workflows | Every pull request |
+| GitHub job: the base branch's tests, saved cases, snapshots and test settings run against the change | Every pull request |
+| GitHub job: mutation tests on the changed code | Every pull request |
 | Deny rules and sandbox | Claude Code started in the repository |
 
 ## Approve a change

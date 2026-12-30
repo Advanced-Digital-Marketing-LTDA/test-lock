@@ -1,10 +1,10 @@
-"""Commands: hook <event>, check, pre-push, guard, install."""
+"""Commands: hook <event>, check, ci <job>, pre-push, guard, install."""
 import argparse
 import json
 import os
 import sys
 
-from . import guard, hooks, install
+from . import ci, guard, hooks, install
 from .catalog import report
 from .repo import Repo, git
 
@@ -18,6 +18,9 @@ def main(argv=None):
     checking.add_argument("--repo", default=".")
     checking.add_argument("--base", required=True)
     checking.add_argument("--head", required=True)
+    running = commands.add_parser("ci")
+    running.add_argument("job", choices=["tests", "mutation"])
+    running.add_argument("--base", required=True)
     commands.add_parser("pre-push")
     commands.add_parser("guard")
     install.arguments(commands.add_parser("install"))
@@ -37,6 +40,8 @@ def main(argv=None):
     if args.command == "install":
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
+    if args.command == "ci":
+        return ci.run(args.job, root, args.base)
     if args.command == "guard":
         if not guard.installed(root):
             print("test-lock: this repository has no .test-lock/run.py. Run install first.", file=sys.stderr)

@@ -53,7 +53,8 @@ def pre_push(root, lines, approved=()):
     config = Repo(root).config
     for name in ("test_command", "mutation_command"):
         print(f"test-lock: running {config[name]}", file=sys.stderr)
-        code = subprocess.run(config[name], shell=True, cwd=root, stdin=subprocess.DEVNULL).returncode
+        code = subprocess.run(config[name], shell=True, cwd=root, stdin=subprocess.DEVNULL,
+                              env={**os.environ, "TEST_LOCK_BASE": base}).returncode
         if code:
             print(f"test-lock: {config[name]} failed, so the push is refused.", file=sys.stderr)
             return code
