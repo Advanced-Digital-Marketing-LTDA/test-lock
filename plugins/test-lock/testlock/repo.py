@@ -14,8 +14,16 @@ RULE_ID = re.compile(r"^\s*[-*]\s*(R-[\w.-]+)\s*:", re.M)
 INSTALLED = ("lock", "judge", "rules")
 
 
+def checked_root(root):
+    """An absolute directory, so it can never be read as a git option."""
+    real = os.path.realpath(root)
+    if not os.path.isdir(real):
+        raise ValueError(f"not a directory: {root}")
+    return real
+
+
 def git(root, *args):
-    return subprocess.run(["git", "-C", root, *args], capture_output=True, check=True).stdout.decode(errors="replace")
+    return subprocess.run(["git", "-C", checked_root(root), *args], capture_output=True, check=True).stdout.decode(errors="replace")
 
 
 def root_of(path):
@@ -43,12 +51,18 @@ def is_locked(root):
 
 def show(root, ref, path):
     """The file at a commit, or None if it is not there."""
-    run = subprocess.run(["git", "-C", root, "show", f"{ref}:{path}"], capture_output=True)
+    run = subprocess.run(["git", "-C", checked_root(root), "show", "--end-of-options", f"{ref}:{path}"], capture_output=True)
     return run.stdout.decode(errors="replace") if run.returncode == 0 else None
 
 
 def read(root, path):
-    full = os.path.join(root, path)
+    """The file as git would store it: a symlink is its target's name."""
+    base = checked_root(root)
+    full = os.path.normpath(os.path.join(base, path))
+    if not full.startswith(base + os.sep):
+        raise ValueError(f"outside the repository: {path}")
+    if os.path.islink(full):
+        return os.readlink(full)
     if not os.path.isfile(full):
         return None
     with open(full, encoding="utf-8", errors="replace", newline="") as handle:
