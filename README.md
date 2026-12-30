@@ -16,7 +16,7 @@ In Claude Code:
 
 Ask Claude to "set up test-lock in this repository". It commits `.test-lock/`, a GitHub check, deny rules, a sandbox setting and CODEOWNERS. The hooks act only in repositories that have `.test-lock/config.json`.
 
-Then, in Settings > Rules > Rulesets for the main branch: require a pull request, require review from code owners, and require the status check `test-lock` and your test checks.
+Then, in Settings > Rules > Rulesets for the main branch: require a pull request, require review from code owners, and require the status check `test-lock` and your test checks. In a public repository, also allow `pull_request_target` for `.github/workflows/test-lock.yml` in an [Actions event policy](https://docs.github.com/actions/how-tos/administer/control-workflow-execution); GitHub blocks it by default.
 
 ## What runs where
 
