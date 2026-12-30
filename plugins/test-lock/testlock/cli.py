@@ -1,12 +1,29 @@
-"""Commands: hook <event>, check, ci <job>, pre-push, guard, install."""
+"""Commands: hook <event>, check, ci <job>, cases, proof, summary, watch, pre-push, guard, install."""
 import argparse
 import json
 import os
 import sys
+import tempfile
 
-from . import ci, guard, hooks, install
+from . import ci, evidence, guard, hooks, install, proof, watch
 from .catalog import report
-from .repo import Repo, git
+from .repo import CONFIG, Repo, git
+
+
+def scratch():
+    """The temporary folders, the only places a job's own records and cases live."""
+    return [tempfile.gettempdir(), os.environ.get("RUNNER_TEMP")]
+
+
+def within(folder, roots, itself=False):
+    """The real path of a folder named on the command line, which has to be below one of these roots.
+
+    An agent can write the argument, and some commands empty the folder or change its permissions."""
+    real = os.path.realpath(folder)
+    for root in (os.path.realpath(r) for r in roots if r):
+        if real.startswith(os.path.join(root, "")) or itself and real == root:
+            return real
+    sys.exit(f"test-lock: {folder} is outside the folders this command may use.")
 
 
 def main(argv=None):
@@ -19,8 +36,19 @@ def main(argv=None):
     checking.add_argument("--base", required=True)
     checking.add_argument("--head", required=True)
     running = commands.add_parser("ci")
-    running.add_argument("job", choices=["tests", "mutation"])
+    running.add_argument("job", choices=evidence.JOBS)
     running.add_argument("--base", required=True)
+    running.add_argument("--evidence", help="folder that receives this job's record")
+    private = commands.add_parser("cases")
+    private.add_argument("--base", required=True)
+    private.add_argument("--head", required=True)
+    private.add_argument("--cases", required=True, help="directory holding the private cases")
+    proving = commands.add_parser("proof")
+    proving.add_argument("directory", help="folder holding plan.json, executed.json and faults.json")
+    proving.add_argument("--base", help="commit the base branch is at now")
+    proving.add_argument("--head", help="commit the change is at now")
+    commands.add_parser("summary").add_argument("--evidence", required=True, help="folder holding the jobs' records")
+    commands.add_parser("watch")
     commands.add_parser("pre-push")
     commands.add_parser("guard")
     install.arguments(commands.add_parser("install"))
@@ -37,11 +65,26 @@ def main(argv=None):
         found = Repo(root, base=base, head=args.head).violations()
         print(report(found) if found else "test-lock: no weakened or fake tests found.")
         return 1 if found else 0
+    if args.command == "proof":
+        folder = within(args.directory, [os.getcwd(), *scratch()], itself=True)
+        summary = proof.check(folder, args.base, args.head)
+        print(f"test-lock: {summary['verdict']}", file=sys.stderr)
+        for problem in summary["problems"]:
+            print(f"  {problem['kind']}: {problem['id']}", file=sys.stderr)
+        return 0 if summary["verdict"] in ("PASS", "N/A") else 1
     if args.command == "install":
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
-        return ci.run(args.job, root, args.base)
+        folder = within(args.evidence, scratch()) if args.evidence else None
+        return ci.run(args.job, root, args.base, folder)
+    if args.command == "summary":
+        return evidence.summarize(root, within(args.evidence, scratch()))
+    if args.command == "watch":
+        with open(os.path.join(root, CONFIG)) as handle:
+            return watch.run(json.load(handle))
+    if args.command == "cases":
+        return ci.cases(root, args.base, args.head, within(args.cases, scratch()))
     if args.command == "guard":
         if not guard.installed(root):
             print("test-lock: this repository has no .test-lock/run.py. Run install first.", file=sys.stderr)

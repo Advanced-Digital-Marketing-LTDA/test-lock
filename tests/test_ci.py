@@ -77,7 +77,7 @@ def test_install_writes_both_workflows_and_the_setup_command(lang, name, bound, 
     with locked_repo(lang, name, bound) as root:
         extra = ["--setup", f"echo {name}"] if setup else []
         assert call(root, "install", root, "--base", "main", "--test", "sh t.sh", "--mutation", "sh m.sh",
-                    "--owner", name, *extra)[0] == 0
+                    "--owner", name, "--pin", "0" * 40, *extra)[0] == 0
         for workflow in ("test-lock.yml", "test-lock-run.yml"):
             assert os.path.isfile(os.path.join(root, ".github/workflows", workflow))
         config = json.load(open(os.path.join(root, ".test-lock/config.json")))

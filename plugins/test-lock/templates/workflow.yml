@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Advanced-Digital-Marketing-LTDA/test-lock
-          ref: main
+          ref: TEST_LOCK_COMMIT
           path: .test-lock-judge
       - name: Check the change
         env:

@@ -1,7 +1,10 @@
 """Set the lock up in a repository."""
+import argparse
 import json
 import os
+import re
 import shutil
+import sys
 from pathlib import Path
 
 from .guard import install_pre_push
@@ -25,6 +28,35 @@ def arguments(parser):
     parser.add_argument("--setup", help="command that installs what the tests need on a GitHub runner")
     parser.add_argument("--judge", action="append", default=[], help="glob of another file that decides what passes")
     parser.add_argument("--owner", required=True, help="GitHub login that must approve lock and test changes")
+    parser.add_argument("--pin", required=True, type=commit,
+                        help="reviewed commit of the test-lock repository that the GitHub jobs run")
+    parser.add_argument("--cases", type=repository_commit,
+                        help="private acceptance cases, as owner/repository@commit")
+    parser.add_argument("--cases-command", help="command that runs the cases in $TEST_LOCK_CASES")
+    parser.add_argument("--tool", action="append", default=[], help="tool whose --version each job records")
+    parser.add_argument("--artifact", action="append", default=[], help="glob of built files whose digests are recorded")
+    parser.add_argument("--watch", action="append", default=[], type=limit,
+                        help="scheduled workflow file and the hours it may be silent, as nightly.yml=36")
+
+
+def limit(text):
+    match = re.fullmatch(r"([\w.-]+\.ya?ml)=([1-9]\d*)", text)
+    if not match:
+        raise argparse.ArgumentTypeError("give it as workflow.yml=hours")
+    return match[1], int(match[2])
+
+
+def commit(text):
+    if not re.fullmatch(r"[0-9a-f]{40}", text):
+        raise argparse.ArgumentTypeError("give a full 40 character commit, not a branch or tag")
+    return text
+
+
+def repository_commit(text):
+    name, _, sha = text.partition("@")
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", name):
+        raise argparse.ArgumentTypeError("give the cases as owner/repository@commit")
+    return name, commit(sha)
 
 
 def settings(existing, frozen):
@@ -60,17 +92,33 @@ def read(root, path):
 
 
 def run(args):
+    if bool(args.cases) != bool(args.cases_command):
+        print("test-lock: --cases and --cases-command go together.", file=sys.stderr)
+        return 2
     root = Path(git(os.path.abspath(args.repo), "rev-parse", "--show-toplevel").strip())
     write(root, ".test-lock/config.json", json.dumps(
         {"base_branch": args.base, "test_command": args.test, "mutation_command": args.mutation,
-         "judge_globs": args.judge, **({"setup_command": args.setup} if args.setup else {})}, indent=2) + "\n")
+         "judge_globs": args.judge, **({"setup_command": args.setup} if args.setup else {}),
+         **({"cases_command": args.cases_command} if args.cases else {}),
+         **({"tools": args.tool} if args.tool else {}), **({"artifacts": args.artifact} if args.artifact else {}),
+         **({"watch": dict(args.watch)} if args.watch else {})}, indent=2) + "\n")
     skip = shutil.ignore_patterns("__pycache__")
     for name in ("testlock", "templates"):
         shutil.copytree(PLUGIN / name, root / ".test-lock" / name, dirs_exist_ok=True, ignore=skip)
     shutil.copy(PLUGIN / "run.py", root / ".test-lock" / "run.py")
     write(root, ".test-lock/rules/README.md", (TEMPLATES / "rules.md").read_text())
-    write(root, ".github/workflows/test-lock.yml", (TEMPLATES / "workflow.yml").read_text())
-    write(root, ".github/workflows/test-lock-run.yml", (TEMPLATES / "run.yml").read_text())
+    workflows = {"test-lock.yml": "workflow.yml", "test-lock-run.yml": "run.yml"}
+    values = {"TEST_LOCK_COMMIT": args.pin}
+    if args.cases:
+        workflows["test-lock-cases.yml"] = "cases.yml"
+        values["CASES_REPOSITORY"], values["CASES_COMMIT"] = args.cases
+    if args.watch:
+        workflows["test-lock-watch.yml"] = "watch.yml"
+    for name, template in workflows.items():
+        text = (TEMPLATES / template).read_text()
+        for key, value in values.items():
+            text = text.replace(key, value)
+        write(root, f".github/workflows/{name}", text)
     write(root, "AGENTS.md", section(read(root, "AGENTS.md"), (TEMPLATES / "agents.md").read_text()))
     tracked = git(str(root), "ls-files", "-z").split("\0")
     judge = tuple(args.judge) + command_files(json.loads(read(root, ".test-lock/config.json")), set(tracked))

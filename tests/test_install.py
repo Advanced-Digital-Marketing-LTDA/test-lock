@@ -36,7 +36,8 @@ def test_installing_locks_the_tests_that_already_exist(lang, name, bound):
     with locked_repo(lang, name, bound) as root:
         put(root, "AGENTS.md", f"# {name}\n")
         for _ in range(2):
-            done = lock(root, "install", root, "--base", "main", "--test", "sh t.sh", "--mutation", "sh m.sh", "--owner", name)
+            done = lock(root, "install", root, "--base", "main", "--test", "sh t.sh", "--mutation", "sh m.sh", "--owner", name,
+                        "--pin", "0" * 40)
             assert done.returncode == 0
         settings = json.load(open(os.path.join(root, ".claude/settings.json")))
         assert f"Edit(/{path_of(lang, name)})" in settings["permissions"]["deny"]
