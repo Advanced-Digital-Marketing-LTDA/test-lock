@@ -1,8 +1,10 @@
-"""A switch before a script takes no value. Any other long option takes the word after it as its value."""
+"""A switch before a script takes no value. After any other option the script is still locked."""
+from string import ascii_lowercase
+
 from hypothesis import assume, given
 from hypothesis import strategies as st
 from strategies import names
-from testlock.repo import LOADERS, SWITCHES, command_files
+from testlock.repo import SWITCHES, command_files
 
 
 @given(a=names, b=names, switch=st.sampled_from(["--", "--norc", "--noprofile", "--posix", "--no-warnings", "-x", "-e"]))
@@ -13,9 +15,14 @@ def test_the_script_after_a_switch_is_locked_and_its_input_is_not(a, b, switch):
     assert command_files({"test_command": f"bash {switch} {script} {source}"}, {script, source}) == (script,)
 
 
-@given(a=names, b=names, option=st.sampled_from(["--input", "--target", "--source"]) | names.map("--{}".format))
-def test_a_value_given_apart_from_its_option_stays_editable(a, b, option):
+OPTIONS = (st.sampled_from(["--input", "--trace-uncaught"]) | names.map("--{}".format)
+           | st.sampled_from(ascii_lowercase).map("-{}".format))
+
+
+@given(a=names, b=names, option=OPTIONS, takes_value=st.booleans())
+def test_the_script_is_locked_whether_or_not_the_option_before_it_takes_a_value(a, b, option, takes_value):
     # rule: R-lock-3
-    assume(a != b and option not in LOADERS + SWITCHES and not option.startswith("--no"))
-    script, source = f"ci/{b}.py", f"src/{a}.py"
-    assert command_files({"test_command": f"runner {option} {source} {script}"}, {script, source}) == (script,)
+    assume(option not in SWITCHES and not option.startswith("--no"))
+    script, source = f"ci/{a}.js", f"src/{b}.js"
+    words = [source, script] if takes_value else [script, source]
+    assert script in command_files({"test_command": " ".join(["runner", option, *words])}, {script, source})

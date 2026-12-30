@@ -65,9 +65,9 @@ SETTINGS = (".cfg", ".conf", ".ini", ".json", ".toml", ".txt", ".yaml", ".yml")
 # Options whose value the program runs or reads ahead of the script, so it decides what passes too.
 LOADERS = ("-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--rcfile",
            "--init-file", "--config", "BASH_ENV")
-# Long options that take no value, with every --no one. After any other long option, the next word is its value.
-SWITCHES = ("--", "--posix", "--login", "--verbose", "--quiet", "--strict", "--expose-gc", "--enable-source-maps",
-            "--trace-warnings", "--allow-all")
+# Options that take no value, with every --no one. After any other, the next word may be its value or the script.
+SWITCHES = ("--", "-e", "-m", "-u", "-x", "--posix", "--login", "--verbose", "--quiet", "--strict", "--expose-gc",
+            "--enable-source-maps", "--trace-warnings", "--allow-all")
 
 
 def _named(command, folder=""):
@@ -97,9 +97,10 @@ def _named(command, folder=""):
 def command_files(config, tracked):
     """The scripts the commands call, named as a path, a glob or a Python module.
 
-    In each simple command the first tracked file that is not a flag's value is the script. What follows it is
-    its input, which the change is free to edit. Ahead of the script, the values of LOADERS and settings files
-    are locked too. Another flag's value is locked only when no script follows, as in `run --script=ci/t.sh`."""
+    In each simple command the first tracked file that cannot be a flag's value is the script. What follows it
+    is its input, which the change is free to edit. Ahead of the script, the values of LOADERS, settings files
+    and any word that may be a flag's value or the script are locked too. A value joined to its flag, as in
+    `--input=src/a.py`, is locked only when no script follows."""
     found = set()
     for name in COMMANDS:
         for named in _named(config.get(name, "")):
@@ -116,11 +117,11 @@ def _scripts(named, tracked):
         option, joined, _ = word.partition("=")
         loads = loading or bool(joined) and option in LOADERS
         loading = word in LOADERS
-        value = valued
-        valued = word.startswith("--") and not (joined or word.startswith("--no") or word in SWITCHES)
-        if loads:
+        unsure = valued
+        valued = word.startswith("-") and not (joined or word.startswith("--no") or word in SWITCHES)
+        if loads or unsure:
             found |= matched
-        elif value or joined or word.startswith("-"):
+        elif joined or word.startswith("-"):
             found |= {f for f in matched if f.endswith(SETTINGS)}
             held |= matched
         else:
