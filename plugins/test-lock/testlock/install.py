@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .guard import install_pre_push
 from .paths import category
-from .repo import git
+from .repo import command_files, git
 
 PLUGIN = Path(__file__).resolve().parent.parent
 TEMPLATES = PLUGIN / "templates"
@@ -73,7 +73,8 @@ def run(args):
     write(root, ".github/workflows/test-lock-run.yml", (TEMPLATES / "run.yml").read_text())
     write(root, "AGENTS.md", section(read(root, "AGENTS.md"), (TEMPLATES / "agents.md").read_text()))
     tracked = git(str(root), "ls-files", "-z").split("\0")
-    frozen = [p for p in tracked if p and category(p, args.judge) in ("test", "snapshot")]
+    judge = tuple(args.judge) + command_files(json.loads(read(root, ".test-lock/config.json")), set(tracked))
+    frozen = [p for p in tracked if p and category(p, judge) in ("test", "snapshot", "judge")]
     existing = json.loads(read(root, ".claude/settings.json") or "{}")
     write(root, ".claude/settings.json", json.dumps(settings(existing, frozen), indent=2) + "\n")
     owners = "".join(f"{p} @{args.owner}\n" for p in OWNED)

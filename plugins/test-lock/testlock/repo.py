@@ -4,8 +4,11 @@ import json
 import os
 import re
 import subprocess
+from fnmatch import fnmatch
+from functools import cached_property
 
 from .change import Change, check, product_blocks
+from .command import segments
 from .code import language
 from .paths import category
 
@@ -56,6 +59,30 @@ def is_locked(root):
     return heads.returncode == 0
 
 
+COMMANDS = ("setup_command", "test_command", "mutation_command")
+
+
+def _named(command, folder=""):
+    """Path patterns a command names, seen from the folder each part of it runs in."""
+    for words, _, _ in segments(command):
+        if words[:1] == ["cd"] and len(words) > 1:
+            folder = os.path.join(folder, words[1])
+            continue
+        for word in words:
+            if " " in word:
+                yield from _named(word, folder)
+                continue
+            module = word.replace(".", "/")
+            for part in (word, word.split("=", 1)[-1], f"{module}.py", f"{module}/__main__.py"):
+                yield os.path.normpath(os.path.join(folder, part))
+
+
+def command_files(config, tracked):
+    """Scripts the commands call, whether named as a path, a glob or a Python module."""
+    patterns = {p for name in COMMANDS if name in config for p in _named(config[name])}
+    return tuple(sorted(f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)))
+
+
 def show(root, ref, path):
     """The file at a commit, or None if it is not there."""
     run = subprocess.run(["git", "-C", checked_root(root), "show", "--end-of-options", f"{checked_ref(ref)}:{path}"], capture_output=True)
@@ -89,9 +116,10 @@ class Repo:
         if not base:
             self.installing = show(root, self.base, CONFIG) is None
 
-    @property
+    @cached_property
     def judge_globs(self):
-        return tuple(self.config.get("judge_globs", ()))
+        """The config's globs, and every file of the base branch that its commands name."""
+        return tuple(self.config.get("judge_globs", ())) + command_files(self.config, self.tracked(self.base))
 
     def category(self, path):
         return category(path, self.judge_globs)
