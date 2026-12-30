@@ -121,7 +121,11 @@ class Repo:
         if upstream.returncode == 0 and not self.head:
             for p in self.changed_paths("@{upstream}") | set(overrides):
                 old = show(self.root, "@{upstream}", p)
-                if old is not None and self.category(p) in ("test", "case") and current(p) != show(self.root, self.base, p):
+                if old is None or self.category(p) not in ("test", "case"):
+                    continue
+                # A file that matches the base again came from there, unless the base never had it.
+                base = show(self.root, self.base, p)
+                if base is None or current(p) != base:
                     frozen.setdefault(p, old)
         found += [Change(p, old, current(p)) for p, old in sorted(frozen.items()) if current(p) != old]
         return found

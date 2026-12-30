@@ -9,10 +9,13 @@ from .repo import Repo, git
 MARKER = "# test-lock"
 
 
+def installed(root):
+    """The hook runs the repository's own copy of the lock, which `install` writes."""
+    return os.path.isfile(os.path.join(root, ".test-lock", "run.py"))
+
+
 def install_pre_push(root):
     """Install the hook, keeping one the repository already had."""
-    if not os.path.isfile(os.path.join(root, ".test-lock", "run.py")):
-        return  # the hook runs the repository's own copy of the lock, which `install` writes
     hooks = os.path.join(root, git(root, "rev-parse", "--git-path", "hooks").strip())
     path, kept = os.path.join(hooks, "pre-push"), os.path.join(hooks, "pre-push.before-test-lock")
     if os.path.exists(path):
@@ -41,7 +44,9 @@ def pre_push(root, lines, approved=()):
         if found:
             print(report(found), file=sys.stderr)
             return 1
-    if git(root, "status", "--porcelain").strip() or git(root, "rev-parse", "HEAD").strip() not in tips:
+    head = git(root, "rev-parse", "HEAD").strip()
+    commits = {git(root, "rev-parse", f"{tip}^{{commit}}").strip() for tip in tips}
+    if git(root, "status", "--porcelain").strip() or commits != {head}:
         print("test-lock #15: push the checked-out commit with a clean tree, so the tests run on what you push.",
               file=sys.stderr)
         return 1

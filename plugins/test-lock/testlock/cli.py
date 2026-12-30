@@ -38,6 +38,9 @@ def main(argv=None):
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "guard":
+        if not guard.installed(root):
+            print("test-lock: this repository has no .test-lock/run.py. Run install first.", file=sys.stderr)
+            return 1
         guard.install_pre_push(root)
         return 0
     return guard.pre_push(root, sys.stdin.read(), approved=hooks.approved_for(root))

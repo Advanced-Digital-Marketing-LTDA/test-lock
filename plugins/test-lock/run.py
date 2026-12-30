@@ -3,6 +3,8 @@ import sys
 import traceback
 from pathlib import Path
 
+# Bytecode written into an installed .test-lock/ would leave the tree dirty and block every push.
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     from testlock.cli import main

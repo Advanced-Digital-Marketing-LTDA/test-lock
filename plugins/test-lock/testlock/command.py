@@ -26,9 +26,15 @@ def _strip_heredocs(command):
     return re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\s*$", r"\3", command, flags=re.S | re.M)
 
 
+def _ansi_quotes(command):
+    """Rewrite bash's $'...' as an ordinary quoted word."""
+    return re.sub(r"\$'((?:\\.|[^'\\])*)'", lambda m: shlex.quote(re.sub(r"\\(.)", r"\1", m.group(1))), command)
+
+
 def segments(command):
     """[(words, redirect targets, separator that follows)] for each simple command."""
-    lexer = shlex.shlex(_strip_heredocs(command).replace("\n", " ; "), posix=True, punctuation_chars=True)
+    text = _ansi_quotes(_strip_heredocs(command)).replace("\n", " ; ")
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     found, words, targets, redirect = [], [], [], False
     for token in lexer:
@@ -50,17 +56,19 @@ def writes(command, cwd):
     """Absolute paths a command writes, moves or deletes, as far as its text shows."""
     found = []
     for words, targets, _ in segments(command):
-        while words and re.match(r"^\w+=", words[0]):
-            words = words[1:]
-        if words and words[0] in ("sudo", "env", "command", "xargs"):
+        while words and (re.match(r"^\w+=", words[0]) or words[0] in ("sudo", "env", "command", "xargs")):
             words = words[1:]
         program = os.path.basename(words[0]) if words else ""
         args = [w for w in words[1:] if not w.startswith("-")]
         if program == "cd" and args:
             cwd = os.path.normpath(os.path.join(cwd, os.path.expanduser(args[0])))
             continue
-        if program == "git" and args[:1] in (["rm"], ["mv"]):
-            targets = targets + args[1:]
+        if program == "git":
+            targets = targets + [w.split("=", 1)[1] for w in words if w.startswith("--output=")]
+            if args[:1] in (["rm"], ["mv"], ["restore"]):
+                targets = targets + args[1:]
+            elif args[:1] == ["checkout"] and "--" in words:
+                targets = targets + words[words.index("--") + 1:]
         elif program in ("sed", "perl"):
             if any(w.startswith(("-i", "--in-place")) for w in words[1:]):
                 targets = targets + args[1:]

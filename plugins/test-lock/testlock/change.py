@@ -179,7 +179,7 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
         return []
     if kind == "snapshot":
         return [Violation(5, path, "a snapshot records current output.")]
-    if _test_config(path, old or ("{}" if path.endswith("package.json") else "")) != _test_config(path, new) and old is not None:
+    if _test_config(path, old or ("{}" if path.endswith("package.json") else "")) != _test_config(path, new):
         return [Violation(14, path, "the test settings in this file changed.")]
 
     found = []
@@ -231,14 +231,31 @@ def _touches_product(change, judge_globs):
     return split(change.path, change.old)[0].strip() != split(change.path, change.new)[0].strip()
 
 
+def _shape(path):
+    """What a test runner goes by: the folder and the parts of the name that mark a test."""
+    folder, _, name = path.rpartition("/")
+    return folder, name.startswith("test_"), re.search(r"((?:[._](?:test|spec)|Tests?)?\.[^.]+)?$", name).group(0)
+
+
+def _moved(changes, judge_globs):
+    """Paths of tests renamed with the same content to a name the runner still collects."""
+    tests = [c for c in changes if category(c.path, judge_globs) == "test"]
+    gone = [c for c in tests if c.new is None]
+    moved = set()
+    for new in (c for c in tests if c.old is None):
+        for old in gone:
+            if old.path not in moved and old.old == new.new and _shape(old.path) == _shape(new.path):
+                moved |= {old.path, new.path}
+                break
+    return moved
+
+
 def check(changes, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages=(), approved=(), tests_only=False):
     """All violations in a change set. `rule_ids` come from the base branch only."""
-    moved = Counter(c.new for c in changes if c.old is None and category(c.path, judge_globs) == "test")
-    gone = Counter(c.old for c in changes if c.new is None and category(c.path, judge_globs) == "test")
-    renamed = moved & gone
+    renamed = _moved(changes, judge_globs)
     found = []
     for c in changes:
-        if c.path in approved or (c.new is None and c.old in renamed) or (c.old is None and c.new in renamed):
+        if c.path in approved or c.path in renamed:
             continue
         found += check_file(c, rule_ids, judge_globs, blocks, own_packages)
 

@@ -30,13 +30,17 @@ Then, in Settings > Rules > Rulesets for the main branch: require a pull request
 
 ## Approve a change
 
-Write `approve test-lock: <path>` in your message to the agent. For a test-only job, start a line with `tests only`.
+Write `approve test-lock: <path>` in your message to the agent. The GitHub check does not read chat approvals, so merge an approved test change with your ruleset bypass. For a test-only job, start a line with `tests only`.
 
 ## Develop
 
     pip install pytest==9.2.0 hypothesis==6.179.0 pytest-xdist==3.9.0 mutmut==3.10.0
     pytest -q -n auto
     python3 scripts/mutation.py
+
+## License
+
+[PolyForm Shield 1.0.0](LICENSE). The borrowed checks keep their own licenses.
 
 ## Borrowed checks
 

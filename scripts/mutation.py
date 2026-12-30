@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation test the lock with mutmut. Fails when fewer than 80% of the sampled mutants are killed.
 
-A full run takes hours, so this tests a random sample. Pass a number to change its size.
+A full run takes hours, so this tests a sample drawn from the mutant names. Pass a number to change its size.
 
 mutmut needs the package at the top of its working directory, so this copies it into one.
 The copy runs 3 generated cases per property, which can only kill fewer mutants than a full run.
@@ -51,7 +51,8 @@ def main():
         mutmut("run", "testlock.cli.*")  # writes every mutant and records which tests reach each
         names = sorted(n for meta in (work / "mutants" / "testlock").glob("*.meta")
                        for n in json.loads(meta.read_text())["exit_code_by_key"])
-        chosen = random.sample(names, min(int(sys.argv[1]) if sys.argv[1:] else SAMPLE, len(names)))
+        # The same code always draws the same sample, so a refused run cannot be retried into a pass.
+        chosen = random.Random("\n".join(names)).sample(names, min(int(sys.argv[1]) if sys.argv[1:] else SAMPLE, len(names)))
         mutmut("run", *chosen)
         codes = {}
         for meta in (work / "mutants" / "testlock").glob("*.meta"):

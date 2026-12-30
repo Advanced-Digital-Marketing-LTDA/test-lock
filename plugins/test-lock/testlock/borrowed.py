@@ -27,7 +27,7 @@ PLACEHOLDER = re.compile(
     r"\b(?:mock|dummy|fake)\s+implementation\b|\btemporary\s+(?:fix|hack|workaround)\b|\bleft\s+as\s+an\s+exercise\b", re.I)
 STUB_CODE = re.compile(
     r"throw\s+new\s+Error\(\s*['\"`](?:not\s+(?:yet\s+)?implemented|todo|unimplemented)|\braise\s+NotImplementedError\b|"
-    r"\bunimplemented!\(|\btodo!\(|panic\(\s*\"(?:not implemented|todo)", re.I)
+    r"\bunimplemented!\(|\btodo!\(|panic!?\(\s*\"(?:not implemented|todo)", re.I)
 COMMENTED_CODE = {
     "js": re.compile(
         r"^(?:(?:const|let|var)\s+[\w${}\[\],\s]+=.*|(?:import|export)\s+.*(?:from\s+['\"].*|[{*].*)|"

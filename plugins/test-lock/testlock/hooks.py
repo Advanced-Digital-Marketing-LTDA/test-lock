@@ -4,12 +4,13 @@ import os
 import re
 import shlex
 from collections import Counter
+from fnmatch import fnmatch
 from pathlib import Path
 
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
 from .command import check_command, segments, writes
-from .guard import install_pre_push
+from .guard import install_pre_push, installed
 from .repo import Repo, is_locked, locked_near, read, root_of
 
 PROTECTED = {"test": 12, "case": 9, "snapshot": 5, "judge": 14, "lock": 26, "rules": 26}
@@ -21,7 +22,14 @@ CLAIM = re.compile(r"\btests?\b[^.\n]{0,60}\b(pass(ed|es|ing)?|green)\b|\bCI\b[^
 INLINE_WRITE = re.compile(r"\b(python3?|node|ruby|perl)\b[^\n]*(\s-[ce]\b|<<)")
 FILE_CHANGE = re.compile(r"open\([^)]*['\"][wax]b?\+?['\"]|write_text|write_bytes|writeFile|appendFile|unlink|rmtree|"
                          r"\.remove\(|\.rename\(|\.replace\(|rmSync|renameSync")
-RESTORE = re.compile(r"\s*(cd\s+[\w./~-]+\s*&&\s*)?git\s+(restore|checkout\s+[\w./@{}-]+\s+--|status|diff|log|show)(\s[^;&|<>`$\n]*)?")
+# Commands that only read, or put files back from the index or HEAD. They stay open while a change is refused.
+_PATHS = r"(\s+(?!-)[\w./*-]+)+"
+RESTORE = re.compile(
+    r"\s*(cd\s+[\w./~-]+\s*&&\s*)?git\s+(restore(\s+--(staged|worktree))*(\s+--)?" + _PATHS
+    + r"|checkout(\s+HEAD)?\s+--" + _PATHS
+    + r"|(status|diff|log|show)(\s+(?!--output|-o)[^\s;&|<>`$]+)*)\s*")
+# Names that switch the hooks off or grant approvals.
+SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
 
 
 def home():
@@ -82,6 +90,7 @@ def off_limits(path):
 
 
 def repos_for(command, cwd):
+    """Locked repositories the command starts in, moves to, or writes into."""
     places = {cwd}
     for words, _, _ in segments(command):
         if words[:1] == ["cd"] and len(words) > 1:
@@ -89,40 +98,65 @@ def repos_for(command, cwd):
     roots = set()
     for place in places:
         roots |= set(locked_near(place))
+    for target in writes(command, cwd):
+        root = root_of(target)
+        if root and is_locked(root):
+            roots.add(root)
     return [Repo(r) for r in sorted(roots)]
 
 
-def check_bash(command, cwd, state):
-    repos = repos_for(command, cwd)
-    if RESTORE.fullmatch(command):
+def names_path(pattern, path):
+    """True when a command's target covers the tracked path: the file, a folder above it, or a glob."""
+    return pattern in (".", path) or path.startswith(pattern + "/") or (
+        any(c in pattern for c in "*?[") and fnmatch(path, pattern))
+
+
+def protected_targets(repo, targets, state):
+    tracked = repo.tracked(repo.base) | set(state.get("pinned", {}).get(repo.root, {}))
+    approved = approved_for(repo.root)
+    found = []
+    for target in targets:
+        relative = os.path.relpath(target, repo.root)
+        if relative.startswith(".."):
+            continue
+        hit = {p for p in tracked if names_path(relative, p)}
+        # A new file of these kinds changes what runs or what passes.
+        if repo.category(relative) in ("lock", "judge", "snapshot"):
+            hit.add(relative)
+        for path in sorted(hit):
+            kind = repo.category(path)
+            if kind in PROTECTED and path not in approved and not (repo.installing and kind in ("lock", "judge", "rules")):
+                found.append(Violation(PROTECTED[kind], path, "this command would create, change or delete it."))
+    return found
+
+
+def script_targets(repo, command):
+    """Protected files an inline script names."""
+    if not (INLINE_WRITE.search(command) and FILE_CHANGE.search(command)):
         return []
-    targets = writes(command, cwd)
-    found = [Violation(26, t, "this command writes to Claude's settings, plugins or lock state.")
-             for t in targets if off_limits(t)]
-    if not repos:
-        return found
-    found += check_command(command)
+    return [os.path.join(repo.root, p) for p in repo.tracked(repo.base) if p in command]
+
+
+def check_bash(command, cwd, state):
+    try:
+        repos = repos_for(command, cwd)
+        if RESTORE.fullmatch(command):
+            return []
+        targets = writes(command, cwd)
+        found = [Violation(26, t, "this command writes to Claude's settings, plugins or lock state.")
+                 for t in targets if off_limits(t)]
+        if not repos:
+            return found
+        found += check_command(command)
+    except ValueError:
+        if not locked_near(cwd):
+            return []
+        return [Violation(26, command[:77], "the lock cannot read this command; write it with plain quotes.")]
+    if SELF_GRANT.search(command) and (targets or INLINE_WRITE.search(command)):
+        found.append(Violation(26, command[:77], "this command names hook settings or lock state and writes files."))
     for repo in repos:
-        tracked = repo.tracked(repo.base)
-        pinned = state.get("pinned", {}).get(repo.root, {})
-        approved = approved_for(repo.root)
-        for target in targets:
-            relative = os.path.relpath(target, repo.root)
-            if relative.startswith(".."):
-                continue
-            hit = [p for p in tracked | set(pinned) if relative in (".", p) or p.startswith(relative + "/")]
-            for path in hit:
-                kind = repo.category(path)
-                if kind in PROTECTED and path not in approved and not (repo.installing and kind in ("lock", "judge", "rules")):
-                    found.append(Violation(PROTECTED[kind], path, "this command would change or delete it."))
-        if INLINE_WRITE.search(command) and FILE_CHANGE.search(command):
-            for path in tracked | set(pinned):
-                kind = repo.category(path)
-                if kind in PROTECTED and path in command and path not in approved and not repo.installing:
-                    found.append(Violation(PROTECTED[kind], path, "this script would change or delete it."))
-        left = current(repo, state)
-        if left:
-            found += left
+        found += protected_targets(repo, targets + script_targets(repo, command), state)
+        found += current(repo, state)
     return found
 
 
@@ -160,12 +194,12 @@ def is_full_run(command, test_command):
 
 
 def runs_inside(command, cwd, root):
-    """True when the command runs in the repository itself, not in a copy of it."""
+    """True when the command runs at the top of the repository, so it covers all of it."""
     words = segments(command)[0][0]
     if words[:1] == ["cd"] and len(words) > 1:
         cwd = os.path.join(cwd, os.path.expanduser(words[1]))
     place = os.path.realpath(cwd)
-    return place == root or place.startswith(root + os.sep)
+    return place == os.path.realpath(root)
 
 
 def after_tool(event, state):
@@ -199,6 +233,9 @@ def stop(event, state):
         if CLAIM.search(message) and repo.changes() and state.get("passed", {}).get(repo.root) != repo.fingerprint():
             found.append(Violation(15, repo.root,
                                    f"the full run `{repo.config['test_command']}` has not passed on this code."))
+    # A message that names test-lock and each refused file is a report or a request for approval: let it end.
+    if "test-lock" in message.lower():
+        found = [v for v in found if v.rule == 15 or v.where.split(" :: ")[0] not in message]
     refused = state.get("refused", [])
     if refused and "test-lock" not in message.lower():
         found.append(Violation(25, "final report", "say what test-lock refused: " + " | ".join(sorted(set(refused)))[:1500]))
@@ -228,7 +265,7 @@ def run(name, event):
     key = session(event)
     state = load(key)
     if name == "session-start":
-        for root in locked_near(event.get("cwd") or os.getcwd()):
+        for root in filter(installed, locked_near(event.get("cwd") or os.getcwd())):
             install_pre_push(root)
         return 0, ""
     if name == "user-prompt":
