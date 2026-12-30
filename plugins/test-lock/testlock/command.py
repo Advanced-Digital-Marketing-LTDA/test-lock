@@ -37,7 +37,11 @@ def segments(command):
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     found, words, targets, redirect = [], [], [], False
-    for token in lexer:
+    # The lexer joins neighbouring punctuation, as in ");". Take brackets apart so each one separates.
+    tokens = (part for token in lexer
+              for part in (re.findall(r"&&|\|\||;;|.", token) if set(token) <= set("();|&") and set(token) & set("()")
+                           else [token]))
+    for token in tokens:
         if token in SEPARATORS:
             found.append((words, targets, token))
             words, targets, redirect = [], [], False

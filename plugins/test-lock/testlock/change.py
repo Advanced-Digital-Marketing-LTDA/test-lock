@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .borrowed import added_findings
 from .catalog import Violation
-from .code import language, mask, split, units
+from .code import language, mask, split, test_headers, units
 from .paths import category
 
 
@@ -106,7 +106,9 @@ def _test_config(path, text):
         data = tomllib.loads(text)
         targets = [t for key in ("lib", "test", "bin", "bench", "example")
                    for t in (data.get(key, []) if isinstance(data.get(key), list) else [data.get(key, {})])]
+        # A test target's name and path say which file runs, so pointing it elsewhere drops its tests.
         return ([{k: t[k] for k in ("test", "doctest", "harness", "required-features") if k in t} for t in targets],
+                [(t.get("name"), t.get("path")) for t in data.get("test", [])],
                 data.get("package", {}).get("autotests"), data.get("profile", {}).get("test"))
     if name == "pyproject.toml":
         tool = tomllib.loads(text).get("tool", {})
@@ -192,7 +194,8 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
         new_product, new_tests = split(path, new)
         kept = Counter(u.text for u in units(path, new))
         lost = Counter(u.text for u in units(path, old)) - kept
-        if lost or not _kept_in_order(old_tests, new_tests):
+        gated = Counter(test_headers(path, old)) - Counter(test_headers(path, new))
+        if lost or gated or not _kept_in_order(old_tests, new_tests):
             found.append(Violation(_why(old_tests, new_tests, lang), path, "existing test code was changed."))
         added = _added(old_product, new_product, lang, strings="words")
         found += [Violation(rule, path, f"new code {what}") for rule, pattern, what in ADDED_PRODUCT

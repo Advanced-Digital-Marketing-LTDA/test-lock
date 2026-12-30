@@ -62,25 +62,51 @@ def is_locked(root):
 COMMANDS = ("setup_command", "test_command", "mutation_command")
 
 
+# Files a script reads, which a flag may name before the script itself.
+SETTINGS = (".cfg", ".conf", ".ini", ".json", ".toml", ".txt", ".yaml", ".yml")
+
+
 def _named(command, folder=""):
-    """Path patterns a command names, seen from the folder each part of it runs in."""
-    for words, _, _ in segments(command):
+    """For each simple command, one (flag, path patterns) for each word, seen from the folder it runs in.
+    A `sh -c` string is its own commands, and stands in its outer command as a script already found."""
+    outer = []
+    for words, _, separator in segments(command):
         if words[:1] == ["cd"] and len(words) > 1:
             folder = os.path.join(folder, words[1])
-            continue
-        for word in words:
-            if " " in word:
-                yield from _named(word, folder)
-                continue
-            module = word.replace(".", "/")
-            for part in (word, word.split("=", 1)[-1], f"{module}.py", f"{module}/__main__.py"):
-                yield os.path.normpath(os.path.join(folder, part))
+        else:
+            named = []
+            for word in words:
+                if " " in word:
+                    yield from _named(word, folder)
+                    named.append((False, None))
+                    continue
+                module = word.replace(".", "/")
+                forms = (word, word.split("=", 1)[-1], f"{module}.py", f"{module}/__main__.py")
+                named.append((word.startswith("-") or "=" in word,
+                              [os.path.normpath(os.path.join(folder, form)) for form in forms]))
+            yield named
+        if separator == "(":
+            outer.append(folder)
+        elif separator == ")" and outer:
+            folder = outer.pop()
 
 
 def command_files(config, tracked):
-    """Scripts the commands call, whether named as a path, a glob or a Python module."""
-    patterns = {p for name in COMMANDS if name in config for p in _named(config[name])}
-    return tuple(sorted(f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)))
+    """The scripts the commands call, named as a path, a glob or a Python module.
+
+    In each simple command the first tracked file that is not a flag's value is the script. What follows it is
+    its input, which the change is free to edit."""
+    found = set()
+    for name in COMMANDS:
+        for named in _named(config.get(name, "")):
+            for flag, patterns in named:
+                if patterns is None:
+                    break
+                matched = {f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)}
+                found |= matched
+                if not flag and any(not f.endswith(SETTINGS) for f in matched):
+                    break
+    return tuple(sorted(found))
 
 
 def show(root, ref, path):

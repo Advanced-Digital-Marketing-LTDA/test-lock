@@ -176,15 +176,30 @@ def units(path, text):
     return finder(text) if finder and text else []
 
 
+def _test_modules(path, text):
+    """(start, brace, masked text) of each Rust cfg(test) module, starting at its first attribute."""
+    if language(path) != "rust" or not text:
+        return
+    masked = mask(text, "rust")
+    for m in re.finditer(r"#\[cfg\(test\)\]", masked):
+        brace, semi = masked.find("{", m.end()), masked.find(";", m.end())
+        if brace != -1 and (semi == -1 or brace < semi):
+            start = m.start()
+            while above := re.search(r"#\[[^\[\]]*\]\s*\Z", masked[:start]):
+                start = above.start()
+            yield start, brace, masked
+
+
+def test_headers(path, text):
+    """Each Rust test module's attributes, outside and inside it. Any one of them can switch its tests off."""
+    for start, brace, masked in _test_modules(path, text):
+        end = re.compile(r"(?:\s*#!\[[^\[\]]*\])*").match(masked, brace + 1).end()
+        yield " ".join(text[start:end].split())
+
+
 def test_regions(path, text):
     """Spans of a source file that are test code: Rust cfg(test) modules and test functions."""
-    spans = []
-    if language(path) == "rust" and text:
-        masked = mask(text, "rust")
-        for m in re.finditer(r"#\[cfg\(test\)\]", masked):
-            brace, semi = masked.find("{", m.end()), masked.find(";", m.end())
-            if brace != -1 and (semi == -1 or brace < semi):
-                spans.append((m.start(), closing(masked, brace)))
+    spans = [(start, closing(masked, brace)) for start, brace, masked in _test_modules(path, text)]
     spans += [(u.start, u.end) for u in units(path, text)]
     merged = []
     for start, end in sorted(spans):
