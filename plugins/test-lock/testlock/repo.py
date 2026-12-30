@@ -65,6 +65,9 @@ SETTINGS = (".cfg", ".conf", ".ini", ".json", ".toml", ".txt", ".yaml", ".yml")
 # Options whose value the program runs or reads ahead of the script, so it decides what passes too.
 LOADERS = ("-r", "--require", "--import", "--loader", "--experimental-loader", "--preload", "--rcfile",
            "--init-file", "--config", "BASH_ENV")
+# Long options that take no value, with every --no one. After any other long option, the next word is its value.
+SWITCHES = ("--", "--posix", "--login", "--verbose", "--quiet", "--strict", "--expose-gc", "--enable-source-maps",
+            "--trace-warnings", "--allow-all")
 
 
 def _named(command, folder=""):
@@ -105,7 +108,7 @@ def command_files(config, tracked):
 
 
 def _scripts(named, tracked):
-    found, held, loading = set(), set(), False
+    found, held, loading, valued = set(), set(), False, False
     for word, patterns in named:
         if patterns is None:
             return found
@@ -113,9 +116,11 @@ def _scripts(named, tracked):
         option, joined, _ = word.partition("=")
         loads = loading or bool(joined) and option in LOADERS
         loading = word in LOADERS
+        value = valued
+        valued = word.startswith("--") and not (joined or word.startswith("--no") or word in SWITCHES)
         if loads:
             found |= matched
-        elif joined or word.startswith("-"):
+        elif value or joined or word.startswith("-"):
             found |= {f for f in matched if f.endswith(SETTINGS)}
             held |= matched
         else:
