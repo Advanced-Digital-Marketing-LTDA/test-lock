@@ -1,0 +1,43 @@
+"""Commands: hook <event>, check, pre-push, guard, install."""
+import argparse
+import json
+import os
+import sys
+
+from . import guard, hooks, install
+from .catalog import report
+from .repo import Repo, git
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="test-lock")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("hook").add_argument(
+        "event", choices=["session-start", "user-prompt", "pre-tool-use", "post-tool-use", "stop"])
+    checking = commands.add_parser("check")
+    checking.add_argument("--repo", default=".")
+    checking.add_argument("--base", required=True)
+    checking.add_argument("--head", required=True)
+    commands.add_parser("pre-push")
+    commands.add_parser("guard")
+    install.arguments(commands.add_parser("install"))
+    args = parser.parse_args(argv)
+
+    if args.command == "hook":
+        code, text = hooks.run(args.event, json.load(sys.stdin))
+        if text:
+            print(text, file=sys.stderr)
+        return code
+    if args.command == "check":
+        root = os.path.abspath(args.repo)
+        base = git(root, "merge-base", args.base, args.head).strip()
+        found = Repo(root, base=base, head=args.head).violations()
+        print(report(found) if found else "test-lock: no weakened or fake tests found.")
+        return 1 if found else 0
+    if args.command == "install":
+        return install.run(args)
+    root = git(".", "rev-parse", "--show-toplevel").strip()
+    if args.command == "guard":
+        guard.install_pre_push(root)
+        return 0
+    return guard.pre_push(root, sys.stdin.read(), approved=hooks.approved_for(root))

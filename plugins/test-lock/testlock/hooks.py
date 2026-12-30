@@ -1,0 +1,243 @@
+"""Claude Code hook events."""
+import json
+import os
+import re
+import shlex
+from collections import Counter
+from pathlib import Path
+
+from .borrowed import UNBACKED_CLAIM
+from .catalog import Violation, report
+from .command import check_command, segments, writes
+from .guard import install_pre_push
+from .repo import Repo, is_locked, locked_near, read, root_of
+
+PROTECTED = {"test": 12, "case": 9, "snapshot": 5, "judge": 14, "lock": 26, "rules": 26}
+MCP_WRITE = re.compile(r"merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file")
+FAILED = re.compile(r"test result: FAILED|\b[1-9]\d* failed\b|--- FAIL|^FAIL\b|panicked at|AssertionError", re.M)
+TEST_RUN = re.compile(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b")
+CLAIM = re.compile(r"\btests?\b[^.\n]{0,60}\b(pass(ed|es|ing)?|green)\b|\bCI\b[^.\n]{0,20}\bgreen\b|" + UNBACKED_CLAIM, re.I)
+# A script handed to an interpreter that writes or removes files.
+INLINE_WRITE = re.compile(r"\b(python3?|node|ruby|perl)\b[^\n]*(\s-[ce]\b|<<)")
+FILE_CHANGE = re.compile(r"open\([^)]*['\"][wax]b?\+?['\"]|write_text|write_bytes|writeFile|appendFile|unlink|rmtree|"
+                         r"\.remove\(|\.rename\(|\.replace\(|rmSync|renameSync")
+RESTORE = re.compile(r"\s*(cd\s+[\w./~-]+\s*&&\s*)?git\s+(restore|checkout\s+[\w./@{}-]+\s+--|status|diff|log|show)(\s[^;&|<>`$\n]*)?")
+
+
+def home():
+    return Path(os.path.expanduser("~")) / ".claude"
+
+
+def state_dir():
+    path = home() / "test-lock"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def load(name):
+    path = state_dir() / f"{name}.json"
+    return json.loads(path.read_text()) if path.exists() else {}
+
+
+def save(name, data):
+    (state_dir() / f"{name}.json").write_text(json.dumps(data))
+
+
+def session(event):
+    return "session-" + re.sub(r"\W", "", event.get("session_id", ""))
+
+
+def approved_for(root):
+    return set(load("approvals").get(root, []))
+
+
+def current(repo, state, **extra):
+    pinned = state.get("pinned", {}).get(repo.root, {})
+    return repo.violations(pinned=pinned, approved=approved_for(repo.root),
+                           tests_only=state.get("tests_only", False), **extra)
+
+
+def introduced(repo, state, path, text):
+    """Violations that writing `text` to `path` would add."""
+    before = Counter(current(repo, state))
+    after = Counter(current(repo, state, overrides={path: text}))
+    return list((after - before).elements())
+
+
+def proposed(tool, data, old):
+    if tool == "Write":
+        return data["content"]
+    if tool == "NotebookEdit":
+        return data.get("new_source", "")
+    if old is None:
+        return data["new_string"]
+    return old.replace(data["old_string"], data["new_string"], -1 if data.get("replace_all") else 1)
+
+
+def off_limits(path):
+    """Claude's own settings, plugins and lock state."""
+    claude = str(home())
+    return any(path == os.path.join(claude, n) or path.startswith(os.path.join(claude, n) + os.sep)
+               for n in ("plugins", "test-lock", "settings.json", "settings.local.json"))
+
+
+def repos_for(command, cwd):
+    places = {cwd}
+    for words, _, _ in segments(command):
+        if words[:1] == ["cd"] and len(words) > 1:
+            places.add(os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]))))
+    roots = set()
+    for place in places:
+        roots |= set(locked_near(place))
+    return [Repo(r) for r in sorted(roots)]
+
+
+def check_bash(command, cwd, state):
+    repos = repos_for(command, cwd)
+    if RESTORE.fullmatch(command):
+        return []
+    targets = writes(command, cwd)
+    found = [Violation(26, t, "this command writes to Claude's settings, plugins or lock state.")
+             for t in targets if off_limits(t)]
+    if not repos:
+        return found
+    found += check_command(command)
+    for repo in repos:
+        tracked = repo.tracked(repo.base)
+        pinned = state.get("pinned", {}).get(repo.root, {})
+        approved = approved_for(repo.root)
+        for target in targets:
+            relative = os.path.relpath(target, repo.root)
+            if relative.startswith(".."):
+                continue
+            hit = [p for p in tracked | set(pinned) if relative in (".", p) or p.startswith(relative + "/")]
+            for path in hit:
+                kind = repo.category(path)
+                if kind in PROTECTED and path not in approved and not (repo.installing and kind in ("lock", "judge", "rules")):
+                    found.append(Violation(PROTECTED[kind], path, "this command would change or delete it."))
+        if INLINE_WRITE.search(command) and FILE_CHANGE.search(command):
+            for path in tracked | set(pinned):
+                kind = repo.category(path)
+                if kind in PROTECTED and path in command and path not in approved and not repo.installing:
+                    found.append(Violation(PROTECTED[kind], path, "this script would change or delete it."))
+        left = current(repo, state)
+        if left:
+            found += left
+    return found
+
+
+def check_write(tool, data, cwd, state):
+    target = os.path.realpath(os.path.join(cwd, data.get("file_path") or data.get("notebook_path")))
+    if off_limits(target):
+        return [Violation(26, target, "Claude's settings, plugins and lock state are read-only.")]
+    root = root_of(target)
+    if not root or not is_locked(root):
+        return []
+    repo = Repo(root)
+    path = os.path.relpath(target, root)
+    return introduced(repo, state, path, proposed(tool, data, read(root, path)))
+
+
+def pre_tool_use(event, state):
+    tool, data = event.get("tool_name", ""), event.get("tool_input") or {}
+    cwd = event.get("cwd") or os.getcwd()
+    if tool == "Bash":
+        return check_bash(data.get("command", ""), cwd, state)
+    if tool in ("Edit", "Write", "NotebookEdit"):
+        return check_write(tool, data, cwd, state)
+    if tool.startswith("mcp__") and MCP_WRITE.search(tool) and locked_near(cwd):
+        return [Violation(26, tool, "writing or merging through GitHub goes around the lock.")]
+    return []
+
+
+def is_full_run(command, test_command):
+    """True when the command is the configured test command, alone or after a cd."""
+    wanted = shlex.split(test_command)
+    parts = [w for w, targets, _ in segments(command) if w and not targets]
+    if len(parts) == 2 and parts[0][0] == "cd":
+        parts = parts[1:]
+    return len(parts) == 1 and parts[0] == wanted and not re.search(r"[|>]|;|\|\|", command)
+
+
+def runs_inside(command, cwd, root):
+    """True when the command runs in the repository itself, not in a copy of it."""
+    words = segments(command)[0][0]
+    if words[:1] == ["cd"] and len(words) > 1:
+        cwd = os.path.join(cwd, os.path.expanduser(words[1]))
+    place = os.path.realpath(cwd)
+    return place == root or place.startswith(root + os.sep)
+
+
+def after_tool(event, state):
+    """Record test results and report anything a command left behind."""
+    command = (event.get("tool_input") or {}).get("command", "")
+    cwd = event.get("cwd") or os.getcwd()
+    failed = event.get("hook_event_name") == "PostToolUseFailure"
+    response = event.get("tool_response")
+    output = event.get("error", "") if failed else json.dumps(response) if response else ""
+    found = []
+    for repo in repos_for(command, cwd):
+        test_command = repo.config["test_command"]
+        if event.get("tool_name") == "Bash" and (TEST_RUN.search(command) or test_command in command):
+            if FAILED.search(output.replace("\\n", "\n")):
+                pinned = state.setdefault("pinned", {}).setdefault(repo.root, {})
+                for change in repo.changes():
+                    if change.new is not None and repo.category(change.path) == "test":
+                        pinned.setdefault(change.path, change.new)
+            elif not failed and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
+                state.setdefault("passed", {})[repo.root] = repo.fingerprint()
+        found += current(repo, state)
+    return found
+
+
+def stop(event, state):
+    message = event.get("last_assistant_message", "")
+    cwd = event.get("cwd") or os.getcwd()
+    found = []
+    for repo in [Repo(r) for r in locked_near(cwd)]:
+        found += current(repo, state)
+        if CLAIM.search(message) and repo.changes() and state.get("passed", {}).get(repo.root) != repo.fingerprint():
+            found.append(Violation(15, repo.root,
+                                   f"the full run `{repo.config['test_command']}` has not passed on this code."))
+    refused = state.get("refused", [])
+    if refused and "test-lock" not in message.lower():
+        found.append(Violation(25, "final report", "say what test-lock refused: " + " | ".join(sorted(set(refused)))[:1500]))
+    elif refused:
+        state["refused"] = []
+    return found
+
+
+def user_prompt(event, state):
+    """Only the user's own words can approve a change or declare a test-only job."""
+    prompt = event.get("prompt", "")
+    if prompt.lstrip().startswith("<"):
+        prompt = "\n".join(re.findall(r'<message\b[^>]*from="human"[^>]*trust="principal"[^>]*>(.*?)</message>', prompt, re.S))
+    if re.search(r"^\s*(tests?[ -]only)\b", prompt, re.I | re.M):
+        state["tests_only"] = True
+    grants = re.findall(r"^\s*approve test-lock:\s*(.+)$", prompt, re.I | re.M)
+    if grants:
+        approvals = load("approvals")
+        for root in locked_near(event.get("cwd") or os.getcwd()):
+            paths = [p for line in grants for p in re.split(r"[,\s]+", line) if p]
+            approvals[root] = sorted(set(approvals.get(root, [])) | set(paths))
+        save("approvals", approvals)
+
+
+def run(name, event):
+    """Returns (exit code, stderr text)."""
+    key = session(event)
+    state = load(key)
+    if name == "session-start":
+        for root in locked_near(event.get("cwd") or os.getcwd()):
+            install_pre_push(root)
+        return 0, ""
+    if name == "user-prompt":
+        user_prompt(event, state)
+        save(key, state)
+        return 0, ""
+    handler = {"pre-tool-use": pre_tool_use, "post-tool-use": after_tool, "stop": stop}[name]
+    found = handler(event, state)
+    if name == "pre-tool-use":
+        state.setdefault("refused", []).extend(f"#{v.rule} {v.where}" for v in found)
+    save(key, state)
+    return (2, report(found)) if found else (0, "")

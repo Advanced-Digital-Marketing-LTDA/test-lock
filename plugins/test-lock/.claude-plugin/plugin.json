@@ -1,0 +1,6 @@
+{
+  "name": "test-lock",
+  "description": "Refuses loosened, skipped and fake tests while the agent works, and checks them again before push and on GitHub",
+  "author": { "name": "Advanced Digital Marketing LTDA" },
+  "repository": "https://github.com/Advanced-Digital-Marketing-LTDA/test-lock"
+}

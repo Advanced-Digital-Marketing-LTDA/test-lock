@@ -1,0 +1,12 @@
+name: tests
+on: [pull_request, push]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 -m venv /tmp/venv
+      - run: /tmp/venv/bin/pip install pytest==9.2.0 hypothesis==6.179.0 pytest-xdist==3.9.0
+      - run: /tmp/venv/bin/pytest -q -n auto

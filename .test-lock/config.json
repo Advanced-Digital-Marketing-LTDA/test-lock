@@ -1,0 +1,6 @@
+{
+  "base_branch": "main",
+  "test_command": "pytest -q",
+  "mutation_command": "python3 scripts/mutation.py",
+  "judge_globs": ["scripts/mutation.py"]
+}

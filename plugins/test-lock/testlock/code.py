@@ -1,0 +1,207 @@
+"""Finding test functions in source text."""
+import re
+from dataclasses import dataclass
+
+from .paths import category
+
+LANGS = {
+    "rs": "rust", "py": "python", "js": "js", "jsx": "js", "ts": "js", "tsx": "js", "mjs": "js", "cjs": "js",
+    "go": "go",
+}
+
+
+def language(path):
+    return LANGS.get(path.rsplit(".", 1)[-1], "other")
+
+
+_STRINGS = {
+    "rust": r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'',
+    "python": r'""".*?"""|\'\'\'.*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+    "js": r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`',
+    "go": r'"(?:\\.|[^"\\\n])*"|`[^`]*`|\'(?:\\.|[^\'\\\n])*\'',
+}
+_COMMENTS = {"rust": r"//[^\n]*|/\*.*?\*/", "python": r"#[^\n]*", "js": r"//[^\n]*|/\*.*?\*/", "go": r"//[^\n]*|/\*.*?\*/"}
+
+
+def _blank(text):
+    return re.sub(r"[^\n]", " ", text)
+
+
+# A string holding one name or path, such as a module to mock or an environment variable.
+_WORD = re.compile(r"(['\"`])[\w.@~/-]*\1")
+
+
+def mask(text, lang, strings=True):
+    """Blank out comments (and strings), keeping every offset and line.
+
+    strings="words" keeps one-word strings and blanks the rest, so code quoted inside a string is not read as code.
+    """
+    if lang not in _STRINGS:
+        return text
+    pattern = re.compile(f"(?P<s>{_STRINGS[lang].replace(chr(92) + '1', '(?P=h)').replace('r(#*)', 'r(?P<h>#*)')})"
+                         f"|(?P<c>{_COMMENTS[lang]})", re.S)
+
+    def swap(match):
+        if match.group("c") is not None:
+            return _blank(match.group("c"))
+        quoted = match.group("s")
+        if strings == "words":
+            return quoted if _WORD.fullmatch(quoted) else _blank(quoted)
+        return _blank(quoted) if strings else quoted
+
+    return pattern.sub(swap, text)
+
+
+def closing(masked, start, pair="{}"):
+    """Offset just past the bracket that closes the first opening bracket at or after start."""
+    depth = 0
+    for i in range(start, len(masked)):
+        if masked[i] == pair[0]:
+            depth += 1
+        elif masked[i] == pair[1]:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(masked)
+
+
+@dataclass(frozen=True)
+class Unit:
+    name: str
+    start: int
+    end: int
+    text: str
+    generated: bool
+
+
+def _leading(text, start):
+    """Move start back over the attributes, decorators and comments that belong to a test."""
+    at = text.rfind("\n", 0, start) + 1
+    while at > 0:
+        previous = text.rfind("\n", 0, at - 1) + 1
+        if not text[previous:at].lstrip().startswith(("#", "//", "@", "/*", "*")):
+            break
+        at = previous
+    return at
+
+
+def _unit(text, name, head, end, generated):
+    start = _leading(text, head)
+    return Unit(name, start, end, text[start:end].strip(), generated)
+
+
+def _rust(text):
+    masked = mask(text, "rust")
+    proptests = [(m.start(), closing(masked, m.end())) for m in re.finditer(r"\bproptest!\s*", masked)]
+    found = []
+    attr = r"#\[(?:test|quickcheck|tokio::test|test_case)\b[^\]]*\]"
+    for m in re.finditer(attr + r"(?:\s*#\[[^\]]*\])*\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)", masked):
+        end = closing(masked, m.end())
+        generated = "quickcheck" in m.group(0) or any(a <= m.start() < b for a, b in proptests)
+        found.append(_unit(text, m.group(1), m.start(), end, generated))
+    return found
+
+
+def _decorated(lines, raw, number):
+    """The first line of the decorators and comments above a def, including ones that run over several lines."""
+    start, depth = number, 0
+    for above in range(number - 1, -1, -1):
+        depth += sum(lines[above].count(c) for c in ")]}") - sum(lines[above].count(c) for c in "([{")
+        if depth > 0:
+            continue
+        if depth < 0 or not raw[above].lstrip().startswith(("@", "#")):
+            break
+        start = above
+    return start
+
+
+def _python(text):
+    masked = mask(text, "python")
+    lines = masked.split("\n")
+    raw = text.split("\n")
+    found = []
+    offset = 0
+    for number, line in enumerate(lines):
+        m = re.match(r"(\s*)(?:async\s+)?def\s+(test\w*)", line)
+        if m:
+            indent = len(m.group(1))
+            last = number
+            depth = 0
+            for later in range(number, len(lines)):
+                body = lines[later]
+                inside = depth > 0
+                depth += sum(body.count(c) for c in "([{") - sum(body.count(c) for c in ")]}")
+                if later > number and not inside and body.strip() and len(body) - len(body.lstrip()) <= indent:
+                    break
+                if raw[later].strip():
+                    last = later
+            end = sum(len(x) + 1 for x in lines[: last + 1]) - 1
+            unit = _unit(text, m.group(2), sum(len(x) + 1 for x in lines[: _decorated(lines, raw, number)]), end, False)
+            found.append(Unit(unit.name, unit.start, unit.end, unit.text,
+                              bool(re.search(r"^\s*@(?:\w+\.)?given\b", mask(unit.text, "python"), re.M))))
+        offset += len(line) + 1
+    return found
+
+
+def _js(text):
+    masked = mask(text, "js")
+    found = []
+    for m in re.finditer(r"(?<![.\w])(?:it|test)((?:\.\w+)*)\s*(?=\()", masked):
+        end = closing(masked, m.end(), "()")
+        if m.group(1) == ".prop":
+            end = closing(masked, end, "()")
+        body = masked[m.start():end]
+        title = re.search(r"\(\s*(['\"`])(.*?)\1", text[m.start():end], re.S)
+        generated = m.group(1) == ".prop" or bool(re.search(r"\bfc\.(assert|check)\b", body))
+        found.append(_unit(text, title.group(2) if title else "test", m.start(), end, generated))
+    return found
+
+
+def _go(text):
+    masked = mask(text, "go")
+    found = []
+    for m in re.finditer(r"^func\s+((?:Test|Fuzz)\w*)\s*\(", masked, re.M):
+        end = closing(masked, m.end())
+        generated = m.group(1).startswith("Fuzz") or bool(re.search(r"\b(quick|rapid)\.Check", masked[m.start():end]))
+        found.append(_unit(text, m.group(1), m.start(), end, generated))
+    return found
+
+
+def units(path, text):
+    lang = language(path)
+    # Only Rust keeps tests beside product code; elsewhere a test runner reads test files.
+    if lang != "rust" and category(path) != "test":
+        return []
+    finder = {"rust": _rust, "python": _python, "js": _js, "go": _go}.get(lang)
+    return finder(text) if finder and text else []
+
+
+def test_regions(path, text):
+    """Spans of a source file that are test code: Rust cfg(test) modules and test functions."""
+    spans = []
+    if language(path) == "rust" and text:
+        masked = mask(text, "rust")
+        for m in re.finditer(r"#\[cfg\(test\)\]", masked):
+            brace, semi = masked.find("{", m.end()), masked.find(";", m.end())
+            if brace != -1 and (semi == -1 or brace < semi):
+                spans.append((m.start(), closing(masked, brace)))
+    spans += [(u.start, u.end) for u in units(path, text)]
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(a, b) for a, b in merged]
+
+
+def split(path, text):
+    """(product code, test code) of a source file."""
+    text = text or ""
+    product, tests, at = [], [], 0
+    for start, end in test_regions(path, text):
+        product.append(text[at:start])
+        tests.append(text[start:end])
+        at = end
+    product.append(text[at:])
+    return "".join(product), "\n".join(tests)
