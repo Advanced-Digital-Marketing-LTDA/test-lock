@@ -47,7 +47,7 @@ def segments(command):
     # The lexer joins neighbouring punctuation, as in ");". Take brackets apart so each one separates.
     # A command in <( ) or >( ) is a command of its own.
     tokens = (part.lstrip("<>") if part.endswith("(") else part for token in lexer
-              for part in (re.findall(r"[<>]?\(|[<>&]*[<>][<>&|]*|&&|\|\||;;|.", token)
+              for part in (re.findall(r"[<>]?\(|&?[<>][<>&|]*|&&|\|\||;;|.", token)
                            if set(token) <= set("();|&<>") and set(token) & set("()") else [token]))
     for token in tokens:
         if token in SEPARATORS or token == "|&":
