@@ -63,7 +63,8 @@ def clear(folder, job):
     """The job's own empty folder. Nothing the change's code left anywhere in the evidence is kept but what
     the plan of breaks and their results need."""
     folder = Path(folder)
-    own = folder / job
+    # The name comes from the fixed list, never from the argument itself. Any other name is refused.
+    own = folder / JOBS[JOBS.index(job)]
     kept = {name: (own / name).read_text() for name in ("breaks.json", "faults.json")
             if (own / name).is_file() and not (own / name).is_symlink()}
     if folder.exists():
