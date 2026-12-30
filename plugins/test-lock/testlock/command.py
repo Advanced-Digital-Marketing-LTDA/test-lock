@@ -22,30 +22,36 @@ SHELLS = {"bash", "sh", "zsh"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
 
 
-def _strip_heredocs(command):
-    return re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\s*$", r"\3", command, flags=re.S | re.M)
+# What the shell sets apart as it reads: quoted text, comments and here-documents, whichever starts first.
+# bash's $'...' becomes an ordinary quoted word. A # right after an escaped character is part of a word.
+_APART = re.compile(r"""\$'(?P<ansi>(?:\\.|[^'\\])*)'|(?P<kept>\$\$|'[^']*'|"(?:\\.|[^"\\])*"|\\.\#*)|"""
+                    r"""(?<![^ \t\n;&|()])#[^\n]*|"""
+                    r"""(?<!<)<<-?[ \t]*(?P<q>['"]?)(?P<end>\w+)(?P=q)(?P<rest>[^\n]*)\n.*?^\s*(?P=end)\s*$""", re.S | re.M)
 
 
-def _ansi_quotes(command):
-    """Rewrite bash's $'...' as an ordinary quoted word."""
-    return re.sub(r"\$'((?:\\.|[^'\\])*)'", lambda m: shlex.quote(re.sub(r"\\(.)", r"\1", m.group(1))), command)
+def _strip_text(command):
+    """The command in plain quotes, without its comments and the bodies of its here-documents."""
+    return _APART.sub(lambda m: shlex.quote(re.sub(r"\\(.)", r"\1", m["ansi"])) if m["ansi"] is not None
+                      else m["kept"] or _strip_text(m["rest"] or ""), command)
 
 
 def segments(command):
     """[(words, redirect targets, separator that follows)] for each simple command."""
-    text = _ansi_quotes(_strip_heredocs(command)).replace("\n", " ; ")
+    text = _strip_text(command).replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.commenters = ""
     lexer.whitespace_split = True
     found, words, targets, redirect = [], [], [], False
     # The lexer joins neighbouring punctuation, as in ");". Take brackets apart so each one separates.
-    tokens = (part for token in lexer
-              for part in (re.findall(r"&&|\|\||;;|.", token) if set(token) <= set("();|&") and set(token) & set("()")
-                           else [token]))
+    # A command in <( ) or >( ) is a command of its own.
+    tokens = (part.lstrip("<>") if part.endswith("(") else part for token in lexer
+              for part in (re.findall(r"[<>]?\(|&?[<>][<>&|]*|&&|\|\||;;|.", token)
+                           if set(token) <= set("();|&<>") and set(token) & set("()") else [token]))
     for token in tokens:
-        if token in SEPARATORS:
-            found.append((words, targets, token))
+        if token in SEPARATORS or token == "|&":
+            found.append((words, targets, token.replace("|&", "|")))
             words, targets, redirect = [], [], False
-        elif set(token) <= {">", "<", "&"}:
+        elif set(token) <= set("<>&|") and set(token) & set("<>"):
             redirect = ">" in token
         elif redirect:
             targets.append(token)
@@ -54,6 +60,52 @@ def segments(command):
             words.append(token)
     found.append((words, targets, ""))
     return found
+
+
+READERS = {"cat", "head", "tail", "wc", "ls", "grep", "cd"}
+GIT_READERS = {"status", "log", "show", "diff", "ls-files", "ls-remote"}
+# Options, in any shortened form git accepts, that write a file or run a program.
+GIT_ACTS = ("--ou", "--ext", "--exe", "--up")
+GH_READS = {"--jq", "-q", "--paginate", "--include", "-i", "--silent", "--slurp", "--template", "-t"}
+# Text that can run another command, or that only the shell can finish reading: here-documents, continued lines, $'\...'.
+UNSETTLED = re.compile(r"\$\(|`|[<>]\(|<<|\\\n|\$'[^']*\\")
+
+
+def _reads(words, targets):
+    """True when a simple command can only read. Anything not known to be safe is not."""
+    if set(targets) - {"/dev/null"} or any(w and set(w) <= set("();<>|&") for w in words):
+        return False
+    program, args = words[0], words[1:]
+    if program in READERS:
+        return True
+    # The shell can turn these into options that are not in the text.
+    if any("$" in w or "{" in w for w in args):
+        return False
+    if program == "git":
+        acts = GIT_ACTS + (("--u",) if args[:1] == ["ls-remote"] else ())
+        return bool(args) and args[0] in GIT_READERS and not any(w.startswith(acts) for w in args)
+    return words[:2] == ["gh", "api"] and all(w.split("=", 1)[0] in GH_READS for w in args if w.startswith("-"))
+
+
+def _reading(command):
+    """For each simple command, whether it can only read."""
+    if UNSETTLED.search(command):
+        return [False for _ in segments(command)]
+    # Joining the two output streams writes no file.
+    return [_reads(words, targets) if words else not targets
+            for words, targets, _ in segments(re.sub(r"(?<=\s)2>&1(?![^\s;|&)])", "", command))]
+
+
+def reads_only(command):
+    """True when nothing in the command can write a file, run a test or start another program."""
+    return all(_reading(command))
+
+
+def _after(parsed, index):
+    """The separator that takes a command's result and the words after it, looking past the brackets around it."""
+    while parsed[index][2] == ")" and index + 1 < len(parsed) and not parsed[index + 1][0]:
+        index += 1
+    return parsed[index][2], parsed[index + 1][0] if index + 1 < len(parsed) else []
 
 
 def writes(command, cwd):
@@ -93,7 +145,10 @@ def check_command(command, test_command=""):
     found = []
     short = command if len(command) < 80 else command[:77] + "..."
     parsed = segments(command)
-    for index, (words, _, separator) in enumerate(parsed):
+    reading = _reading(command)
+    for index, (words, _, _) in enumerate(parsed):
+        if reading[index]:
+            continue
         for word in words:
             name = word.split("=", 1)[0]
             if "=" in word and name in ENV:
@@ -114,7 +169,7 @@ def check_command(command, test_command=""):
             if re.search(pattern, text):
                 found.append(Violation(rule, short, "this command weakens or skips a check."))
         runs_tests = re.search(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b", text)
-        following = parsed[index + 1][0] if index + 1 < len(parsed) else []
+        separator, following = _after(parsed, index)
         if runs_tests and separator == "|" and "pipefail" not in command:
             found.append(Violation(13, short, "the pipe hides the test command's exit code; add 'set -o pipefail;'."))
         if runs_tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):

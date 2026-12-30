@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
-from .command import check_command, segments, writes
+from .command import check_command, reads_only, segments, writes
 from .guard import install_pre_push, installed
 from .repo import Repo, is_locked, locked_near, read, root_of
 
@@ -140,6 +140,10 @@ def script_targets(repo, command):
 def check_bash(command, cwd, state):
     try:
         repos = repos_for(command, cwd)
+        if reads_only(command):
+            # git can start helpers its settings name, so what a read left alone is checked, not assumed.
+            state.setdefault("before_read", {}).update({repo.root: repo.fingerprint() for repo in repos})
+            return []
         if RESTORE.fullmatch(command):
             return []
         targets = writes(command, cwd)
@@ -220,7 +224,9 @@ def after_tool(event, state):
                         pinned.setdefault(change.path, change.new)
             elif not failed and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
                 state.setdefault("passed", {})[repo.root] = repo.fingerprint()
-        found += current(repo, state)
+        untouched = (event.get("tool_name") == "Bash" and reads_only(command)
+                     and state.get("before_read", {}).get(repo.root) == repo.fingerprint())
+        found += [] if untouched else current(repo, state)
     return found
 
 
