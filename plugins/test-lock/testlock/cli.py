@@ -76,7 +76,8 @@ def main(argv=None):
         return install.run(args)
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
-        return ci.run(args.job, root, args.base, args.evidence and within(args.evidence, scratch()))
+        folder = within(args.evidence, scratch()) if args.evidence else None
+        return ci.run(args.job, root, args.base, folder)
     if args.command == "summary":
         return evidence.summarize(root, within(args.evidence, scratch()))
     if args.command == "watch":
