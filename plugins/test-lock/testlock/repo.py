@@ -22,6 +22,13 @@ def checked_root(root):
     return real
 
 
+def checked_ref(ref):
+    """A commit or branch name, never an option."""
+    if ref is not None and not re.fullmatch(r"[\w./@{}^~][\w./@{}^~+-]*", ref):
+        raise ValueError(f"not a ref: {ref}")
+    return ref
+
+
 def git(root, *args):
     return subprocess.run(["git", "-C", checked_root(root), *args], capture_output=True, check=True).stdout.decode(errors="replace")
 
@@ -51,7 +58,7 @@ def is_locked(root):
 
 def show(root, ref, path):
     """The file at a commit, or None if it is not there."""
-    run = subprocess.run(["git", "-C", checked_root(root), "show", "--end-of-options", f"{ref}:{path}"], capture_output=True)
+    run = subprocess.run(["git", "-C", checked_root(root), "show", "--end-of-options", f"{checked_ref(ref)}:{path}"], capture_output=True)
     return run.stdout.decode(errors="replace") if run.returncode == 0 else None
 
 
@@ -73,6 +80,7 @@ class Repo:
     """A locked repository, seen as the change from its base to the working tree or to a commit."""
 
     def __init__(self, root, base=None, head=None):
+        base, head = checked_ref(base), checked_ref(head)
         self.root, self.head = root, head
         config_text = show(root, base, CONFIG) if base else read(root, CONFIG) or show(root, "HEAD", CONFIG)
         self.installing = config_text is None
