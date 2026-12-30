@@ -1,0 +1,13 @@
+# Probe: a second workflow with a job of the same name.
+name: other
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  agent-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"
