@@ -62,6 +62,18 @@ def test_private_cases_judge_the_change_without_showing_or_leaking_them(lang, na
 
 
 @IN_A_REPO
+@given(lang=langs, name=names, bound=numbers, fails=st.booleans())
+def test_private_cases_see_a_file_the_change_leaves_out_of_archives(lang, name, bound, fails):
+    # rule: R-lock-8
+    with locked_repo(lang, name, bound) as root, locked_repo(lang, name, bound) as vault:
+        config = {"cases_command": f'test "$(cat {name}.value)" = {bound}'}
+        base = committed(root, config, {f"{name}.value": f"{bound}\n"})
+        head = committed(root, config, {f"{name}.value": f"{bound + 1 if fails else bound}\n",
+                                        ".gitattributes": f"{name}.value export-ignore\n"})
+        assert (call(root, "cases", "--base", base, "--head", head, "--cases", vault)[0] != 0) == fails
+
+
+@IN_A_REPO
 @given(lang=langs, name=names, bound=numbers, target=st.sampled_from(["repository", "lock"]))
 def test_private_cases_run_as_a_user_that_cannot_write_the_repository_or_the_lock(lang, name, bound, target):
     # rule: R-lock-8

@@ -67,7 +67,7 @@ def test_install_writes_the_layers_keeps_what_was_there_and_guards_pushes(lang, 
             os.chmod(os.path.join(root, ".git/hooks/pre-push"), 0o755)
         for _ in range(2):
             code, _, _ = call(root, "install", root, "--base", "main", "--test", "sh t.sh", "--mutation", "sh m.sh",
-                              "--owner", name, "--judge", f"{name}/*.sh")
+                              "--owner", name, "--judge", f"{name}/*.sh", "--pin", f"{bound:040x}")
             assert code == 0
         config = json.load(open(os.path.join(root, ".test-lock/config.json")))
         assert config == {"base_branch": "main", "test_command": "sh t.sh", "mutation_command": "sh m.sh",

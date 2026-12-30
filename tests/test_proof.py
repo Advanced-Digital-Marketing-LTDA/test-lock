@@ -7,6 +7,7 @@ from pathlib import Path
 
 from hypothesis import assume, given
 from hypothesis import strategies as st
+from test_cli import call
 from testlock.proof import check, judge, scrub
 
 commits = st.text("0123456789abcdef", min_size=40, max_size=40)
@@ -186,6 +187,26 @@ def test_the_folder_passes_only_when_whole_and_current(record, broken, moved):
         summary = check(folder, **now)
         assert (summary["verdict"] == "PASS") == (broken is None and moved is None)
         assert json.loads(Path(folder, "summary.json").read_text())["verdict"] == summary["verdict"]
+
+
+@given(records(breaks=False), st.sampled_from(["whole", "nothing to test", "failed", "stale base", "stale head"]),
+       st.data())
+def test_the_proof_command_exits_zero_only_for_a_verdict_that_can_be_trusted(record, state, data):
+    # rule: R-proof-7
+    plan, executed, faults = record
+    if state == "nothing to test":
+        for job in plan["jobs"].values():
+            job.update(tests=[], may_be_empty=True)
+        for report in executed["reports"]:
+            report["results"] = []
+    if state == "failed":
+        data.draw(st.sampled_from(rows(executed)))[1]["attempts"][0]["status"] = "failed"
+    now = {key: plan[key] + ("x" if state == f"stale {key}" else "") for key in ("base", "head")}
+    with tempfile.TemporaryDirectory() as folder:
+        for name, part in zip(("plan", "executed", "faults"), record):
+            Path(folder, f"{name}.json").write_text(json.dumps(part))
+        code = call(folder, "proof", folder, "--base", now["base"], "--head", now["head"])[0]
+    assert (code == 0) == (state in ("whole", "nothing to test"))
 
 
 token_text = st.text("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", min_size=20, max_size=30)
