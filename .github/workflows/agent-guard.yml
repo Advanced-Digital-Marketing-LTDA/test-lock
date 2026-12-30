@@ -19,6 +19,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           path: pr
+          # Fork pull requests too: the files are only read.
+          allow-unsafe-pr-checkout: true
       - name: Check out agent-guard v0.4.0
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
