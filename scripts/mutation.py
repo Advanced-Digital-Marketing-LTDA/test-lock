@@ -51,6 +51,10 @@ def main():
         shutil.copytree(ROOT / "tests", work / "tests", ignore=skip)
         (work / "tests" / "conftest.py").write_text(CONFTEST)
         (work / "setup.cfg").write_text(CONFIG)
+        # A run's evidence names the lock's own commit, so the copy needs one.
+        for step in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "mutation copy"]):
+            subprocess.run(["git", "-c", "user.name=mutation", "-c", "user.email=mutation@localhost", *step],
+                           cwd=work, check=True)
         mutmut = lambda *args: subprocess.run([sys.executable, "-m", "mutmut", *args], cwd=work, check=True)
         mutmut("run", "testlock.cli.*")  # writes every mutant and records which tests reach each
         names = sorted(n for meta in (work / "mutants" / "testlock").glob("*.meta")
