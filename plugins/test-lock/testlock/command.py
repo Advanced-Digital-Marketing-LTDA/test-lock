@@ -23,23 +23,21 @@ SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
 
 
 # What the shell sets apart as it reads: quoted text, comments and here-documents, whichever starts first.
-_APART = re.compile(r"""(?P<kept>'[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()])#[^\n]*|"""
+# bash's $'...' becomes an ordinary quoted word. A # right after an escaped character is part of a word.
+_APART = re.compile(r"""\$'(?P<ansi>(?:\\.|[^'\\])*)'|(?P<kept>\$\$|'[^']*'|"(?:\\.|[^"\\])*"|\\.\#*)|"""
+                    r"""(?<![^ \t\n;&|()])#[^\n]*|"""
                     r"""(?<!<)<<-?[ \t]*(?P<q>['"]?)(?P<end>\w+)(?P=q)(?P<rest>[^\n]*)\n.*?^\s*(?P=end)\s*$""", re.S | re.M)
 
 
 def _strip_text(command):
-    """The command without its comments and the bodies of its here-documents."""
-    return _APART.sub(lambda m: m["kept"] or _strip_text(m["rest"] or ""), command)
-
-
-def _ansi_quotes(command):
-    """Rewrite bash's $'...' as an ordinary quoted word."""
-    return re.sub(r"\$'((?:\\.|[^'\\])*)'", lambda m: shlex.quote(re.sub(r"\\(.)", r"\1", m.group(1))), command)
+    """The command in plain quotes, without its comments and the bodies of its here-documents."""
+    return _APART.sub(lambda m: shlex.quote(re.sub(r"\\(.)", r"\1", m["ansi"])) if m["ansi"] is not None
+                      else m["kept"] or _strip_text(m["rest"] or ""), command)
 
 
 def segments(command):
     """[(words, redirect targets, separator that follows)] for each simple command."""
-    text = _strip_text(_ansi_quotes(command)).replace("\n", " ; ")
+    text = _strip_text(command).replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.commenters = ""
     lexer.whitespace_split = True
@@ -69,8 +67,8 @@ GIT_READERS = {"status", "log", "show", "diff", "ls-files", "ls-remote"}
 # Options, in any shortened form git accepts, that write a file or run a program.
 GIT_ACTS = ("--ou", "--ext", "--exe", "--up")
 GH_READS = {"--jq", "-q", "--paginate", "--include", "-i", "--silent", "--slurp", "--template", "-t"}
-# Text that runs another command wherever it stands.
-SUBSTITUTION = re.compile(r"\$\(|`|[<>]\(")
+# Text that can run another command, or that only the shell can finish reading: here-documents, continued lines, $'\...'.
+UNSETTLED = re.compile(r"\$\(|`|[<>]\(|<<|\\\n|\$'[^']*\\")
 
 
 def _reads(words, targets):
@@ -80,6 +78,9 @@ def _reads(words, targets):
     program, args = words[0], words[1:]
     if program in READERS:
         return True
+    # The shell can turn these into options that are not in the text.
+    if any("$" in w or "{" in w for w in args):
+        return False
     if program == "git":
         acts = GIT_ACTS + (("--u",) if args[:1] == ["ls-remote"] else ())
         return bool(args) and args[0] in GIT_READERS and not any(w.startswith(acts) for w in args)
@@ -88,7 +89,7 @@ def _reads(words, targets):
 
 def _reading(command):
     """For each simple command, whether it can only read."""
-    if SUBSTITUTION.search(command):
+    if UNSETTLED.search(command):
         return [False for _ in segments(command)]
     # Joining the two output streams writes no file.
     return [_reads(words, targets) if words else not targets
