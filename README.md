@@ -23,6 +23,7 @@ Then, in Settings > Rules > Rulesets for the main branch: require a pull request
 | Layer | Runs in |
 | --- | --- |
 | Hooks: each edit and command is judged before it runs | Claude Code, including cloud sessions and project threads, and Cowork |
+| A model review of each edit for copied logic, tautologies and mocks of the thing under test | Claude Code and Cowork, in every repository |
 | Rules as a skill | Everywhere plugins load, including claude.ai chat |
 | Git pre-push: change check, full tests, mutation tests | Any clone, after `python3 .test-lock/run.py guard` |
 | GitHub check: change check, run from this repository's `main`; refuses edits to the workflows | Every pull request |
