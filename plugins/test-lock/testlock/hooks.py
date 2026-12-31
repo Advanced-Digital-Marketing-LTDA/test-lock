@@ -94,8 +94,9 @@ def places(command, cwd):
     """The folders the command starts in and moves to."""
     found = {cwd}
     for words, _, _ in segments(command):
-        if words[:1] == ["cd"] and len(words) > 1:
-            to = os.path.expanduser(words[1])
+        to = [w for w in words[1:] if not w.startswith("-")]
+        if words[:1] in (["cd"], ["pushd"]) and to:
+            to = os.path.expanduser(to[0])
             # A cd in a subshell moves nothing after it, so each folder reached so far can be the one it starts from.
             found |= {os.path.normpath(os.path.join(place, to)) for place in found if os.path.isdir(place)}
     return found
@@ -115,9 +116,9 @@ def repos_for(command, cwd):
     return [Repo(r) for r in sorted(roots)]
 
 
-def marks(repo, found):
+def marks(repo, found, state):
     """Each violation with the text of the files it names, so a second change to a file counts as new."""
-    texts = [[c.path, c.new] for c in repo.changes()]
+    texts = [[c.path, c.new] for c in repo.changes(pinned=state.get("pinned", {}).get(repo.root))]
 
     def named(where):
         paths = where.split(" :: ")[0]
@@ -131,11 +132,13 @@ def meet(repos, state):
     seen = state.setdefault("first_seen", {})
     for repo in repos:
         if repo.root not in seen:
-            seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state))}
+            seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state), state)}
 
 
 def untouched(repo, state):
-    return state.get("first_seen", {}).get(repo.root, {}).get("files") == repo.fingerprint()
+    """True when the repository is as the session first saw it, with every test that failed since still as it failed."""
+    kept = all(repo.now(path) == text for path, text in state.get("pinned", {}).get(repo.root, {}).items())
+    return kept and state.get("first_seen", {}).get(repo.root, {}).get("files") == repo.fingerprint()
 
 
 def added(repo, state):
@@ -144,7 +147,7 @@ def added(repo, state):
         return []
     found = current(repo, state)
     old = state.get("first_seen", {}).get(repo.root, {}).get("found", [])
-    return [v for v, mark in zip(found, marks(repo, found)) if mark not in old]
+    return [v for v, mark in zip(found, marks(repo, found, state)) if mark not in old]
 
 
 def names_path(pattern, path):
