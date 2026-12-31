@@ -119,18 +119,26 @@ def opening(words):
     return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
 
 
+# Commands of gh and git that start no program named in the call. An alias cannot take their names.
+GH_TALKS = frozenset("""api auth browse cache gist issue label org pr project release repo ruleset run search secret status
+variable workflow""".split())
+GIT_TALKS = frozenset("""add blame branch checkout cherry-pick clean clone commit config describe diff fetch init log ls-files
+ls-remote merge merge-base mv pull push rebase reflog remote reset restore rev-list rev-parse revert rm show stash status switch
+tag worktree""".split())
+
+
 def _only_talks(words):
     """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
     program, args = os.path.basename(words[0]) if words else "", words[1:]
     if any("$(" in w or "`" in w for w in args):
         return False
     if program == "gh":
-        return args[:1] not in (["codespace"], ["cs"])
+        return bool(args) and args[0] in GH_TALKS
     if program == "git":
-        while args[:1] == ["-C"]:
-            args = args[2:]
-        # An option ahead of the subcommand can set an alias, and an alias can be named after a test.
-        if not args or args[0].startswith("-") or TEST_WORD.search(args[0]) or args[0] in ("bisect", "submodule"):
+        # Any other option ahead of the subcommand can set an alias.
+        while args[:1] in (["-C"], ["--no-pager"], ["-P"]):
+            args = args[2 if args[0] == "-C" else 1:]
+        if not args or args[0] not in GIT_TALKS:
             return False
         return args[0] != "rebase" or not any(re.match(r"--e|-\w*x", w) for w in args)
     return program in ("curl", "wget")
@@ -148,7 +156,9 @@ def runs_tests(words):
 def starts_tests(command):
     """True when any part of a command may run tests, a script typed into it included."""
     if "<<" in command and TEST_WORD.search(command):
-        return True
+        # Text typed into a command runs when the shell fills it in, or when a program that may run it is there.
+        programs = [words[opening(words):] for words, _, _ in segments(command)]
+        return bool(re.search(r"\$\(|`", command)) or any(p and not _only_talks(p) and not _reads(p, ()) for p in programs)
     return any(runs_tests(words) and not reads for (words, _, _), reads in zip(segments(command), _reading(command)))
 
 

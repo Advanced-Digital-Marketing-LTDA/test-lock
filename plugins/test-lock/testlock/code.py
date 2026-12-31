@@ -180,8 +180,12 @@ def _go(text):
 
 
 # An assertion that is made, not one that is only imported.
-_MAKES_CHECKS = re.compile(r"\b(?:assert[\w.]*!?|expect)\s*\(|^\s*assert\w*[ \t]+[^\s=]", re.M)
+_MAKES_CHECKS = re.compile(r"\b(?:assert[\w.]*!?|expect)\s*\(|^\s*assert(?!(?:s|ed|ing|ions?)\b)\w*[ \t]+[^\s=]", re.M)
 _REMARK = re.compile(r"^\s*(?:#|//).*$", re.M)
+# In a shell script: text that is only printed, and comments. Other quoted text can be code, as in node -e "assert(x)".
+_PRINTED = re.compile(
+    r"""\b(?:echo|printf)(?:[ \t]+(?:-\w+|'[^'\n]*'|"(?:\\.|[^"\\`$\n]|\$(?!\())*"))+(?=[ \t]*(?:>&2[ \t]*)?(?:;|&&|\|\||$))|"""
+    r"""(?P<kept>'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\.)|(?<!\S)#[^\n]*""", re.M)
 
 
 def kind_of(path, text, judge_globs=()):
@@ -190,7 +194,7 @@ def kind_of(path, text, judge_globs=()):
     if kind != "source" or not CHECK_SCRIPT.match(path) or not text or not is_code(path, text):
         return kind
     lang = language(path)
-    code = _REMARK.sub("", text) if lang == "other" else mask(text, lang)
+    code = _PRINTED.sub(lambda m: m["kept"] or "", _REMARK.sub("", text)) if lang == "other" else mask(text, lang)
     return "test" if _MAKES_CHECKS.search(code) else kind
 
 
