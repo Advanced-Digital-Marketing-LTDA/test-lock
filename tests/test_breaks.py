@@ -6,7 +6,9 @@ from pathlib import Path
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from strategies import names
-from testlock import breaks
+from audited import COMMAND, REPORT, one_test, product, repository
+from repos import IN_A_REPO, git, put
+from testlock import audit, breaks
 
 numbers = st.integers(2, 999)
 # {language: (path, a file with two functions and a constant)}
@@ -52,7 +54,8 @@ def test_every_group_of_breaks_leaves_a_file_that_compiles_and_no_break_is_in_a_
                 broken = breaks.broken(text, group)
                 assert broken != text and (lang == "rust" and group[0].kind == "swap" or runs(lang, path, broken))
         # Comments hold no code, and the constant outside the functions counts too.
-        assert len(breaks.swaps(path, text)) == {"python": 11, "js": 11, "go": 11, "rust": 11}[lang]
+        swapped = [b.text.isdigit() for b in breaks.swaps(path, text)]
+        assert (swapped.count(True), swapped.count(False)) == (6, 6)
 
 
 def result(text, name, value):
@@ -75,8 +78,34 @@ def test_each_kind_of_break_changes_what_the_function_gives_back(name, number, v
     assert result(breaks.broken(text, one(breaks.hollows(path, text, "empty"))), name, value) is None
     assert result(breaks.broken(text, one(breaks.hollows(path, text, "true"))), name, value) is True
     # Some value shows every break of an operator or a number inside the function.
-    inside = [b for b in breaks.swaps(path, text) if b.start > text.index("def ")]
-    probes = [value, 0, 1, number - 1, number, number + 1, number * 2, number * 3]
-    noticed = [any(result(breaks.broken(text, [b]), name, v) != result(text, name, v) for v in probes) for b in inside[:8]]
-    # `v != number` can never decide where `v > number` holds, so only that pair may go unseen.
-    assert sum(noticed) >= len(noticed) - 1
+    inside = [b for b in breaks.swaps(path, text) if text.index("def ") < b.start < text.index("def two_")]
+    for b in inside:
+        assert any(result(breaks.broken(text, [b]), name, v) != result(text, name, v) for v in (0, 1, number, number + 1, number * 2))
+
+
+@IN_A_REPO
+@given(name=names, by=st.integers(2, 99), stop=st.integers(0, 2))
+def test_a_run_shows_what_its_own_breaks_do_whatever_ran_before(name, by, stop):
+    # rule: R-audit-2
+    other = f"{name}_too"
+    with repository(name, by, [one_test("honest", name, by)]) as root:
+        put(root, f"src/own_{other}.py", product(other, by))
+        put(root, f"tests/test_{other}.py", f"from gen import given\nfrom own_{other} import run_{other}\n" + one_test("honest", other, by))
+        git(root, "add", "-A")
+        source = audit.Source(root, ("r.py",))
+        copy = breaks.Copy(root, COMMAND, [REPORT], source.product, source.listed)
+        try:
+            crash = {n: breaks.crashes(f"src/own_{n}.py", product(n, by)) for n in (name, other)}
+            key = {n: next(t for t in source.units if t.startswith(f"tests/test_{n}.py ")) for n in crash}
+            tests, _, _, _ = copy.run()
+            assert set(tests) == set(key.values()) and set(tests.values()) == {"passed"}
+            for n in crash:
+                statuses, _, _, _ = copy.run(crash[n])
+                assert {t for t, status in statuses.items() if status == "failed"} == {key[n]}
+            # A break that stops every test from being reported is set aside, and the others still show what they do.
+            stopper = breaks.Break(f"src/own_{name}.py", 0, 0, "raise SystemExit\n", "swap", "")
+            group = [crash[name][0], crash[other][0]]
+            group.insert(stop, stopper)
+            assert copy.reactions(group, set(tests)) == (set(tests), [stopper])
+        finally:
+            copy.close()

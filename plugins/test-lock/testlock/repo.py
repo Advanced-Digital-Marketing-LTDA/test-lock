@@ -8,7 +8,7 @@ from fnmatch import fnmatch
 from functools import cached_property
 
 from .catalog import Violation
-from .change import Change, Opened, check, frame, product_blocks
+from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks
 from .command import segments
 from .code import kind_of, language, units
 from .paths import category
@@ -151,8 +151,8 @@ def opened_in(listed, text_of):
         text = text_of(path)
         if text is None:
             continue
-        fixes = {e["digest"]: e["fix"] for e in listed if e["path"] == path}
-        tests = tuple((u.text, fixes[digest(u.text)]) for u in units(path, text) if digest(u.text) in fixes)
+        fixes = {e["digest"]: (e["fix"], bool(IN_COMMENTS & set(e["rules"]))) for e in listed if e["path"] == path}
+        tests = tuple((u.text, *fixes[digest(u.text)]) for u in units(path, text) if digest(u.text) in fixes)
         around = digest(frame(path, text)) in fixes
         if tests or around:
             found[path] = Opened(text, tests, around)
@@ -316,8 +316,7 @@ class Repo:
             now = self.now(path)
             if now is None:
                 continue
-            left = {text for text, _ in was.tests} & {u.text for u in units(path, now)}
-            if not left and not (was.around and frame(path, now) == frame(path, was.text)):
+            if not was.standing(path, now) and not (was.around and frame(path, now) == frame(path, was.text)):
                 done.append(path)
         return done
 

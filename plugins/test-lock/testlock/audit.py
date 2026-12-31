@@ -263,6 +263,9 @@ def audit(source, command, junit, rule_ids, kept, cache, ask=None):
             _add(report, path, AROUND, rule, f"The code around the tests {what}", outside)
     for path in source.listed.unread:
         report.files[path] = "the audit cannot list its tests"
+    if broken and not source.tests:
+        # No test is there to carry the reason.
+        report.files[command] = broken
     for problem in (ran or {}).get("problems", []):
         report.files[problem["id"]] = f"the test report has a problem: {problem['kind']}"
     _keep(report, source, kept)
@@ -459,7 +462,7 @@ def rewrites(root, base, argv=breaks.plain):
 
 def _compare(root, repo, path, argv):
     was, config = repo.opened[path], repo.config
-    due, proves = {text for text, fix in was.tests if fix != "delete"}, proving(config, repo.tracked(repo.base))
+    due, proves = {text for text, fix, _ in was.tests if fix != "delete"}, proving(config, repo.tracked(repo.base))
     old, new = (Source(root, repo.judge_globs, {path: text}, proves) for text in (was.text, repo.now(path)))
     standing, current = ({u.text for i, u in s.units.items() if s.tests[i].path == path} for s in (old, new))
     before = [i for i, u in old.units.items() if old.tests[i].path == path and u.text in due - current]

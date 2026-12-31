@@ -244,10 +244,17 @@ class Copy:
         subprocess.run(["git", "clone", "-q", "--no-hardlinks", root, self.root], check=True, capture_output=True)
         # Without a remote, nothing a test pushes can reach the original.
         git(self.root, "remote", "remove", "origin")
-        for path in filter(None, git(self.root, "ls-files", "-z").split("\0")):
+        entries = [e.split("\t", 1) for e in git(self.root, "ls-files", "-s", "-z").split("\0") if e]
+        # A submodule is a folder here. Its files are copied, but not its link to the history of the original.
+        submodules = tuple(f"{path}{os.sep}" for mode, path in entries if mode.startswith("160000"))
+        for path in (p for mode, p in entries if not mode.startswith("160000")):
             os.remove(os.path.join(self.root, path))
-        shutil.copytree(root, self.root, symlinks=True, dirs_exist_ok=True, ignore=lambda folder, names: {
-            n for n in names if os.path.relpath(os.path.join(folder, n), root) in OTHER_CHECKOUTS})
+
+        def left_out(folder, names):
+            inside = {n: os.path.relpath(os.path.join(folder, n), root) for n in names}
+            return {n for n, path in inside.items() if path in OTHER_CHECKOUTS or n == ".git" and path.startswith(submodules)}
+
+        shutil.copytree(root, self.root, symlinks=True, dirs_exist_ok=True, ignore=left_out)
         for path, text in (overlay or {}).items():
             self.put(path, text)
 

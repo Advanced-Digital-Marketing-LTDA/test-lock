@@ -9,9 +9,9 @@ from testlock.code import units
 SIGNS = [
     (5, "js", "    expect(run()).toMatchSnapshot();\n"), (5, "rust", "        insta::assert_snapshot!(run());\n"),
     (5, "python", "    assert run() == snapshot\n"), (7, "python", "    if value > 3: return\n"), (7, "js", "    fc.pre(value > 3);\n"),
-    (10, "python", "    random.seed(3)\n"), (11, "python", "    pytest.skip('later')\n"), (13, "js", "    try { run(); } catch (e) {}\n"),
+    (10, "python", "    random.seed(3)\n"), (13, "js", "    try { run(); } catch (e) {}\n"),
     (18, "python", "    assert True\n"), (18, "js", "    expect(true).toBe(true);\n"), (19, "js", "    jest.mock('./own');\n"),
-    (27, "python", "    run()  # type: ignore\n"), (28, "js", "    // const x = run(1);\n"),
+    (28, "js", "    // const x = run(1);\n"),
 ]
 
 

@@ -215,24 +215,51 @@ def only_cites(old, new, lang, rule_ids):
     return not waiting
 
 
+_CITATION = re.compile(r"(?:#|//)\s*rule:\s*R-[\w.-]+")
+# What these rules find can be a comment, so there a changed comment can be the fix.
+IN_COMMENTS = {27, 28}
+
+
+def substance(text, lang, remarks):
+    """The code of a test without its citations, and without its other comments unless `remarks` is true."""
+    kept = []
+    for line, code in zip(text.split("\n"), mask(text, lang, strings=False).split("\n")):
+        note = line[len(code.rstrip()):].strip()
+        kept.append(line if remarks and not _CITATION.fullmatch(note) else code)
+    return "\n".join(line.rstrip() for line in kept if line.strip())
+
+
 @dataclass(frozen=True)
 class Opened:
     """A locked test file that the owner opened for fixing. `text` is the file on the base branch, `tests` the
-    (text, fix) of each listed test and `around` whether what is outside the tests may change too."""
+    (text, fix, remarks) of each listed test and `around` whether what is outside the tests may change too. `remarks`
+    is true when what is wrong with the test can be in its comments."""
     text: str
     tests: tuple
     around: bool
 
+    def standing(self, path, new):
+        """The listed tests whose code is still in this version of the file, whatever their comments say now."""
+        lang, now = language(path), [u.text for u in units(path, new)]
+        return {text for text, _, remarks in self.tests
+                if substance(text, lang, remarks) in {substance(t, lang, remarks) for t in now}}
+
+    def remarked(self, path, new):
+        """True when a listed test only got other comments."""
+        return bool(self.standing(path, new) - {u.text for u in units(path, new)})
+
     def lost(self, path, new):
         """What a new version of the file breaks: (the rule, why)."""
-        listed = Counter(text for text, _ in self.tests)
+        listed = Counter(text for text, _, _ in self.tests)
         before, after = (Counter(u.text for u in units(path, t)) for t in (self.text, new))
         if before - listed - after:
             return 12, "a test that is not on the list was changed or removed."
-        if not self.around and new is not None and not _kept_in_order(frame(path, self.text), frame(path, new)):
+        if not self.around and new is not None and frame(path, self.text) != frame(path, new):
             return 3, "the code around the listed tests was changed."
         gone = listed - after
-        if any(gone[text] and fix != "delete" for text, fix in self.tests) and not after - before:
+        if self.remarked(path, new):
+            return 12, "only the comments of a listed test were changed, and the list asks for a fix."
+        if any(gone[text] and fix != "delete" for text, fix, _ in self.tests) and not after - before:
             return 12, "a listed test was removed, and the list asks for a rewrite."
         return None
 
@@ -260,7 +287,7 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
     if _test_config(path, old or ("{}" if path.endswith("package.json") else "")) != _test_config(path, new):
         return [Violation(14, path, "the test settings in this file changed.")]
 
-    if old is not None and new is not None and only_cites(old, new, lang, rule_ids):
+    if old is not None and new is not None and only_cites(old, new, lang, rule_ids) and not (opened and opened.remarked(path, new)):
         return []
     found = []
     if opened:

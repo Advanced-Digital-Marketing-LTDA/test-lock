@@ -55,7 +55,7 @@ def test_each_test_gets_the_state_its_runs_on_broken_code_show(name, by, order, 
 
 
 @IN_A_REPO
-@given(name=names, by=st.integers(2, 99), size=st.integers(1, 3), spoil=st.sampled_from(["model", "command", "reports", "none"]),
+@given(name=names, by=st.integers(2, 99), size=st.integers(1, 3), spoil=st.sampled_from(["model", "command", "code", "reports", "none"]),
        bad=st.sampled_from([None, "blind", "smoke"]))
 def test_the_audit_passes_only_when_every_test_was_judged_and_none_is_bad(name, by, size, spoil, bad):
     # rule: R-audit-1
@@ -63,7 +63,7 @@ def test_the_audit_passes_only_when_every_test_was_judged_and_none_is_bad(name, 
     with repository(name, by, tests) as root:
         silent = lambda question: {"judged": [], "findings": []}
         source, cache = audit.Source(root, ("r.py",)), audit.Cache(os.path.join(os.environ["HOME"], "cache"))
-        command = "exit 1" if spoil == "command" else COMMAND
+        command = {"command": "exit 1", "code": f"{COMMAND}; exit 1"}.get(spoil, COMMAND)
         reports = ["none.xml"] if spoil == "reports" else [REPORT]
         report = audit.audit(source, command, reports, RULES, {}, cache, silent if spoil == "model" else quiet)
         assert len(report.states) == size + bool(bad)

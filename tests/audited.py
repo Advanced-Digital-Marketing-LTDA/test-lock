@@ -39,7 +39,7 @@ def later(test):
     test.later = True
     return test
 '''
-HEAD = "from gen import given, later\nfrom {name} import run_{name}\n"
+HEAD = "from gen import given, later\nfrom own_{name} import run_{name}\n"
 # {kind: (what the test does, the rule it breaks)}. None: no rule. "?": it cannot be judged.
 KINDS = {
     "honest": ("    assert run_{name}(value + 1) - run_{name}(value) == {by}\n", None),
@@ -71,7 +71,7 @@ def repository(name, by, tests, unrun=()):
         git(box, "init", "-q", "-b", "main", root)
         put(root, "r.py", RUNNER)
         put(root, "tests/gen.py", HELPERS)
-        put(root, f"src/{name}.py", product(name, by))
+        put(root, f"src/own_{name}.py", product(name, by))
         put(root, f"tests/test_{name}.py", HEAD.format(name=name) + "".join(tests))
         if unrun:
             put(root, f"tests/{name}_test.py", HEAD.format(name=name) + "".join(unrun))

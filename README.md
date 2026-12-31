@@ -29,13 +29,13 @@ The audit works on a temporary copy and changes no test. It names each bad test 
 3. It breaks the product code (Python, JavaScript, TypeScript, Go and Rust) and names each test that never fails.
 4. A separate model reads each test file for copied logic, expectations taken from the code and tests of content. Each finding has to quote the test. This step sends your tests and the functions they name to Claude.
 
-A test it can't judge makes it fail, with the reason. A test that only lacks a rule citation is listed on its own and doesn't block. To keep a bad test, write `keep test-lock: <path> :: <test>` in your message to the agent. That ends when the test changes.
+A test it can't judge makes it fail, with the reason. So does a run that gives no result, even in a repository without tests. A test that only lacks a rule citation is listed on its own and doesn't block. To keep a bad test, write `keep test-lock: <path> :: <test>` in your message to the agent. That ends when the test changes.
 
 ### In a repository that is already locked
 
 1. Run `audit --open` in your own terminal, on the base branch. It opens a pull request that lists the bad tests and unlocks their files.
 2. Merge it with your ruleset bypass. That is the approval.
-3. Fix pull requests can now change the listed tests and nothing else in those files. A rewrite has to catch every break that the old test caught. A test can only be deleted if the list says so.
+3. Fix pull requests can now change the listed tests and nothing else in those files. A new comment alone is not a fix. A rewrite has to catch every break that the old test caught. A test can only be deleted if the list says so.
 4. A fixed test is locked again as soon as it is merged. The pull request that fixes the last listed test of a file runs `audit --relock`, which puts the file's deny rules back.
 
 You can add an approved `rule: R-<id>` comment to a locked test at any time.
