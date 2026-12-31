@@ -10,7 +10,7 @@ from test_neighbors import spoil
 
 langs = st.sampled_from(LANGS)
 # What can be wrong when a turn ends: the change itself, a claim nobody checked, or a refusal nobody reported.
-TROUBLES = st.lists(st.sampled_from(["uncited test", "deleted test", "uncited test", "changed lock", "claim", "refusal"]),
+TROUBLES = st.lists(st.sampled_from(["edited test", "deleted test", "uncited test", "changed lock", "claim", "refusal"]),
                     min_size=1, unique=True)
 
 
