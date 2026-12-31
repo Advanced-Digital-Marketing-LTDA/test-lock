@@ -48,10 +48,14 @@ def digests(root, paths):
     return {p: hashlib.sha256(Path(root, p).read_bytes()).hexdigest() for p in sorted(paths) if Path(root, p).is_file()}
 
 
-def committed(root, paths):
-    """The digests of files as git has them, whatever setup made of them since."""
+def lockfiles(root):
+    return [p for p in git(root, "ls-files", "-z").split("\0") if p.rsplit("/", 1)[-1] in LOCKFILES]
+
+
+def committed(root):
+    """The digests of the lockfiles as git has them. Setup can stage its own, so a run takes these before it."""
     blob = lambda p: subprocess.run(["git", "-C", str(root), "cat-file", "blob", f":{p}"], capture_output=True, check=True)
-    return {p: hashlib.sha256(blob(p).stdout).hexdigest() for p in sorted(paths)}
+    return {p: hashlib.sha256(blob(p).stdout).hexdigest() for p in sorted(lockfiles(root))}
 
 
 def environment(root, config):
@@ -60,9 +64,7 @@ def environment(root, config):
     tools ={"python": platform.python_version(), "os": platform.platform(), "git": first_line(["git", "--version"]),
              "test-lock": first_line(["git", "-C", str(LOCK), "rev-parse", "HEAD"]),
              **{tool: first_line([tool, "--version"]) for tool in config.get("tools", [])}}
-    tracked = git(root, "ls-files", "-z").split("\0")
-    locks = [p for p in tracked if p.rsplit("/", 1)[-1] in LOCKFILES]
-    return {"tools": tools, "lockfiles": digests(root, locks), "committed": committed(root, locks),
+    return {"tools": tools, "lockfiles": digests(root, lockfiles(root)), "committed": committed(root),
             "built": artifacts(root, config.get("artifacts", []))}
 
 
