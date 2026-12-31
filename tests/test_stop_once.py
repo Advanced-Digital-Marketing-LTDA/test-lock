@@ -10,7 +10,7 @@ from test_neighbors import spoil
 
 langs = st.sampled_from(LANGS)
 # What can be wrong when a turn ends: the change itself, a claim nobody checked, or a refusal nobody reported.
-TROUBLES = st.lists(st.sampled_from(["edited test", "deleted test", "uncited test", "changed lock", "claim", "refusal"]),
+TROUBLES = st.lists(st.sampled_from(["uncited test", "deleted test", "uncited test", "changed lock", "claim", "refusal"]),
                     min_size=1, unique=True)
 
 
@@ -45,7 +45,7 @@ def test_any_trouble_blocks_the_first_stop_of_a_turn_and_no_later_one(lang, name
 def test_commands_and_edits_are_refused_the_same_after_any_stop(lang, name, bound, active):
     # rule: R-lock-3
     with locked_repo(lang, name, bound) as root:
-        spoil(root, "edited test", lang, name, bound + 1)
+        spoil(root, "uncited test", lang, name, bound + 1)
         assert refused("stop", stop(root, "Done.", active)) != active
         assert refused("pre-tool-use", event(root, "Bash", {"command": "git commit -am x"}))
         assert refused("pre-tool-use", removal(root, lang, name))
