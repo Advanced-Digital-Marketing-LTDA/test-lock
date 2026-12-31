@@ -38,7 +38,7 @@ def _strip_text(command):
 # The number of the stream that a redirect is for, and streams that are joined or closed, as in 2>&1 or >&-.
 # Neither names a file, and both would read as words. Quoted text is kept.
 _STREAMS = re.compile(r"""(?P<kept>'[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<>])\d+(?=[<>])|"""
-                      r"""(?<![<>&])[<>]&[ \t]*(?:\d+-?|-)(?=[\s;&|()<>`]|$)""", re.S)
+                      r"""[<>]&[ \t]*(?:\d+-?|-)(?=[\s;&|()<>`]|$)""", re.S)
 
 
 def segments(command, inputs=True):
