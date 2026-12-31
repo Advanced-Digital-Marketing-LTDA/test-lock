@@ -1,4 +1,5 @@
 """Claude Code hook events."""
+import hashlib
 import json
 import os
 import re
@@ -89,20 +90,55 @@ def off_limits(path):
                for n in ("plugins", "test-lock", "settings.json", "settings.local.json"))
 
 
-def repos_for(command, cwd):
-    """Locked repositories the command starts in, moves to, or writes into."""
-    places = {cwd}
+def places(command, cwd):
+    """The folders the command starts in and moves to."""
+    found = {cwd}
     for words, _, _ in segments(command):
         if words[:1] == ["cd"] and len(words) > 1:
-            places.add(os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]))))
-    roots = set()
-    for place in places:
+            found.add(os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]))))
+    return found
+
+
+def worked_in(command, cwd):
+    """Locked repositories the command starts in, moves to, or writes into."""
+    roots = {root_of(p) for p in places(command, cwd) | set(writes(command, cwd))}
+    return {r for r in roots if r and is_locked(r)}
+
+
+def repos_for(command, cwd):
+    """The repositories the command works in, and the locked ones directly below its folders."""
+    roots = worked_in(command, cwd)
+    for place in places(command, cwd):
         roots |= set(locked_near(place))
-    for target in writes(command, cwd):
-        root = root_of(target)
-        if root and is_locked(root):
-            roots.add(root)
     return [Repo(r) for r in sorted(roots)]
+
+
+def marks(repo, found):
+    """Each violation with the text of the files it names, so a second change to a file counts as new."""
+    texts = [[c.path, c.new] for c in repo.changes()]
+    return [[v.rule, v.where, hashlib.sha256(json.dumps([t for t in texts if t[0] in v.where]).encode()).hexdigest()]
+            for v in found]
+
+
+def meet(repos, state):
+    """Remember how each repository looked before the session's first command near it."""
+    seen = state.setdefault("first_seen", {})
+    for repo in repos:
+        if repo.root not in seen:
+            seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state))}
+
+
+def untouched(repo, state):
+    return state.get("first_seen", {}).get(repo.root, {}).get("files") == repo.fingerprint()
+
+
+def added(repo, state):
+    """Violations in a repository beside the work that were not there when the session first saw it."""
+    if untouched(repo, state):
+        return []
+    found = current(repo, state)
+    old = state.get("first_seen", {}).get(repo.root, {}).get("found", [])
+    return [v for v, mark in zip(found, marks(repo, found)) if mark not in old]
 
 
 def names_path(pattern, path):
@@ -140,6 +176,7 @@ def script_targets(repo, command):
 def check_bash(command, cwd, state):
     try:
         repos = repos_for(command, cwd)
+        meet(repos, state)
         if reads_only(command):
             # git can start helpers its settings name, so what a read left alone is checked, not assumed.
             state.setdefault("before_read", {}).update({repo.root: repo.fingerprint() for repo in repos})
@@ -158,9 +195,10 @@ def check_bash(command, cwd, state):
         return [Violation(26, command[:77], "the lock cannot read this command; write it with plain quotes.")]
     if SELF_GRANT.search(command) and (targets or INLINE_WRITE.search(command)):
         found.append(Violation(26, command[:77], "this command names hook settings or lock state and writes files."))
+    inside = worked_in(command, cwd)
     for repo in repos:
         found += protected_targets(repo, targets + script_targets(repo, command), state)
-        found += current(repo, state)
+        found += current(repo, state) if repo.root in inside else added(repo, state)
     return found
 
 
@@ -182,6 +220,7 @@ def pre_tool_use(event, state):
     if tool == "Bash":
         return check_bash(data.get("command", ""), cwd, state)
     if tool in ("Edit", "Write", "NotebookEdit"):
+        meet([Repo(r) for r in locked_near(cwd)], state)
         return check_write(tool, data, cwd, state)
     if tool.startswith("mcp__") and MCP_WRITE.search(tool) and locked_near(cwd):
         return [Violation(26, tool, "writing or merging through GitHub goes around the lock.")]
@@ -213,7 +252,7 @@ def after_tool(event, state):
     failed = event.get("hook_event_name") == "PostToolUseFailure"
     response = event.get("tool_response")
     output = event.get("error", "") if failed else json.dumps(response) if response else ""
-    found = []
+    found, inside = [], worked_in(command, cwd)
     for repo in repos_for(command, cwd):
         test_command = repo.config["test_command"]
         if event.get("tool_name") == "Bash" and (TEST_RUN.search(command) or test_command in command):
@@ -224,9 +263,10 @@ def after_tool(event, state):
                         pinned.setdefault(change.path, change.new)
             elif not failed and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
                 state.setdefault("passed", {})[repo.root] = repo.fingerprint()
-        untouched = (event.get("tool_name") == "Bash" and reads_only(command)
+        only_read = (event.get("tool_name") == "Bash" and reads_only(command)
                      and state.get("before_read", {}).get(repo.root) == repo.fingerprint())
-        found += [] if untouched else current(repo, state)
+        if not only_read:
+            found += current(repo, state) if repo.root in inside else added(repo, state)
     return found
 
 
@@ -235,7 +275,9 @@ def stop(event, state):
     cwd = event.get("cwd") or os.getcwd()
     found = []
     for repo in [Repo(r) for r in locked_near(cwd)]:
-        found += current(repo, state)
+        if repo.root != root_of(cwd) and untouched(repo, state):
+            continue
+        found += current(repo, state) if repo.root == root_of(cwd) else added(repo, state)
         if CLAIM.search(message) and repo.changes() and state.get("passed", {}).get(repo.root) != repo.fingerprint():
             found.append(Violation(15, repo.root,
                                    f"the full run `{repo.config['test_command']}` has not passed on this code."))
