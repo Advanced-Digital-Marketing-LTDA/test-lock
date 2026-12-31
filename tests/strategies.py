@@ -6,8 +6,9 @@ from hypothesis import strategies as st
 RULE = "R-x-1"
 LANGS = ("python", "rust", "js")
 
+# The last four are what rule 28 reads as a placeholder in a comment.
 names = st.from_regex(r"[a-z]{3,8}", fullmatch=True).filter(
-    lambda n: not keyword.iskeyword(n) and n not in {"test", "mock", "seed", "retry", "assume", "flaky"})
+    lambda n: not keyword.iskeyword(n) and n not in {"test", "mock", "seed", "retry", "assume", "flaky", "todo", "fixme", "xxx", "hack"})
 numbers = st.integers(min_value=1000, max_value=99999)
 
 
