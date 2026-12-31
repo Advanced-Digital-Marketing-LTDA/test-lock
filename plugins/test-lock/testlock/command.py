@@ -41,10 +41,10 @@ _STREAMS = re.compile(r"""(?P<kept>'[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<
                       r"""[<>]&[ \t]*(?:\d+-?|-)(?=[\s;&|()<>`]|$)""", re.S)
 
 
-def segments(command, inputs=True):
+def segments(command, skip=()):
     """[(words, redirect targets, separator that follows)] for each simple command.
 
-    A file read with < is one of the words, unless `inputs` is false."""
+    What < or <<< hands to a command is one of its words, unless `skip` holds that sign."""
     text = _STREAMS.sub(lambda m: m["kept"] or " ", _strip_text(command)).replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.commenters = ""
@@ -60,7 +60,7 @@ def segments(command, inputs=True):
             found.append((words, targets, token.replace("|&", "|")))
             words, targets, redirect, skipped = [], [], False, False
         elif set(token) <= set("<>&|") and set(token) & set("<>"):
-            redirect, skipped = ">" in token, token == "<" and not inputs
+            redirect, skipped = ">" in token, token in skip
         elif redirect:
             targets.append(token)
             redirect = False
@@ -118,8 +118,13 @@ def _after(parsed, index):
 
 def writes(command, cwd):
     """Absolute paths a command writes, moves or deletes, as far as its text shows."""
+    # The text after <<< can name a file for xargs, but it is never what cp copies to. So look with and without it.
+    return list(dict.fromkeys(path for skip in (("<",), ("<", "<<<")) for path in _written(segments(command, skip), cwd)))
+
+
+def _written(parsed, cwd):
     found = []
-    for words, targets, _ in segments(command, inputs=False):
+    for words, targets, _ in parsed:
         while words and (re.match(r"^\w+=", words[0]) or words[0] in ("sudo", "env", "command", "xargs")):
             words = words[1:]
         program = os.path.basename(words[0]) if words else ""
