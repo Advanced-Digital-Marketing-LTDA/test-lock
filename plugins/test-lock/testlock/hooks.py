@@ -154,7 +154,7 @@ def existing(path):
 def landings(words, path):
     """The folders this `cd` to a path may enter, and whether it is sure to enter the only one."""
     plain, real = os.path.normpath(path), os.path.realpath(path)
-    if any(re.fullmatch(r"-\w*P\w*", w) for w in words):
+    if any(w.startswith("-") and "P" in w for w in words):
         plain = real
     # After a link, `..` can mean the folder that holds the link or the one above where it leads.
     folders = {plain} if os.path.realpath(plain) == real else {plain, real}
