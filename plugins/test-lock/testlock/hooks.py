@@ -95,7 +95,9 @@ def places(command, cwd):
     found = {cwd}
     for words, _, _ in segments(command):
         if words[:1] == ["cd"] and len(words) > 1:
-            found.add(os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]))))
+            to = os.path.expanduser(words[1])
+            # A cd in a subshell moves nothing after it, so each folder reached so far can be the one it starts from.
+            found |= {os.path.normpath(os.path.join(place, to)) for place in found if os.path.isdir(place)}
     return found
 
 
@@ -116,8 +118,12 @@ def repos_for(command, cwd):
 def marks(repo, found):
     """Each violation with the text of the files it names, so a second change to a file counts as new."""
     texts = [[c.path, c.new] for c in repo.changes()]
-    return [[v.rule, v.where, hashlib.sha256(json.dumps([t for t in texts if t[0] in v.where]).encode()).hexdigest()]
-            for v in found]
+
+    def named(where):
+        paths = where.split(" :: ")[0]
+        return json.dumps([t for t in texts if t[0] in (paths, *paths.split(", "))])
+
+    return [[v.rule, v.where, hashlib.sha256(named(v.where).encode()).hexdigest()] for v in found]
 
 
 def meet(repos, state):
@@ -247,12 +253,15 @@ def runs_inside(command, cwd, root):
 
 def after_tool(event, state):
     """Record test results and report anything a command left behind."""
-    command = (event.get("tool_input") or {}).get("command", "")
+    data = event.get("tool_input") or {}
+    command = data.get("command", "")
     cwd = event.get("cwd") or os.getcwd()
     failed = event.get("hook_event_name") == "PostToolUseFailure"
     response = event.get("tool_response")
     output = event.get("error", "") if failed else json.dumps(response) if response else ""
     found, inside = [], worked_in(command, cwd)
+    if edited := data.get("file_path") or data.get("notebook_path"):
+        inside.add(root_of(os.path.join(cwd, edited)))
     for repo in repos_for(command, cwd):
         test_command = repo.config["test_command"]
         if event.get("tool_name") == "Bash" and (TEST_RUN.search(command) or test_command in command):
@@ -274,7 +283,10 @@ def stop(event, state):
     message = event.get("last_assistant_message", "")
     cwd = event.get("cwd") or os.getcwd()
     found = []
-    for repo in [Repo(r) for r in locked_near(cwd)]:
+    near = [Repo(r) for r in locked_near(cwd)]
+    # A session that ran nothing here first sees these repositories now.
+    meet(near, state)
+    for repo in near:
         if repo.root != root_of(cwd) and untouched(repo, state):
             continue
         found += current(repo, state) if repo.root == root_of(cwd) else added(repo, state)
