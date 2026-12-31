@@ -1,6 +1,7 @@
 """Claude Code hook events."""
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
-from .command import check_command, reads_only, segments, writes
+from .command import SHELLS, check_command, reads_only, segments, writes
 from .guard import install_pre_push, installed
 from .repo import Repo, is_locked, locked_near, read, root_of
 
@@ -33,6 +34,8 @@ RESTORE = re.compile(
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
+# Words that can stand before a command in the same shell.
+OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
 
 
 def home():
@@ -103,20 +106,114 @@ def off_limits(path):
                for n in ("plugins", "test-lock", "settings.json", "settings.local.json"))
 
 
-def repos_for(command, cwd):
+def opening(words):
+    """The words that open a simple command before its program: assignments, and shell words such as `then`."""
+    return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
+
+
+def shell_script(words):
+    """The script a command hands to a shell, as in `env bash -c 'cd repo'`, or None."""
+    shell = next((i for i, w in enumerate(words) if os.path.basename(w) in SHELLS), len(words))
+    for flag, script in zip(words[shell + 1:], words[shell + 2:]):
+        if re.fullmatch(r"-\w*c", flag):
+            return script
+    return None
+
+
+def existing(path):
+    """The folder, or the nearest one above it that is there."""
+    while not os.path.isdir(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def places(command, cwd, known=frozenset()):
+    """The folders the command starts in and may move to, with the ones already known.
+
+    Plain commands joined by `&&`, `;` or new lines are followed move by move. Where a move may not run, may fail, may
+    not last or goes back, every folder found so far can be the one the next move starts from."""
+    parsed = segments(command)
+    plain = all(after in ("&&", ";", "") and not set(words[:opening(words)]) & OPENERS for words, _, after in parsed)
+    found, inner, here, certain = {cwd} | known, set(), {cwd}, plain
+    for words, _, after in parsed:
+        words = words[opening(words):]
+        to = [w for w in words[1:] if not w.startswith("-")]
+        if words[:1] in (["cd"], ["pushd"]) and to:
+            moved = {os.path.normpath(os.path.join(place, os.path.expanduser(to[0]))) for place in here
+                     # A folder the command may make itself can be a start, but none below one that is not there.
+                     if os.path.isdir(os.path.dirname(place))}
+            found |= moved
+            here = moved if certain and all(map(os.path.isdir, moved)) else set(found)
+        elif words[:1] in (["cd"], ["pushd"], ["popd"]):
+            found |= {os.path.expanduser("~")} if words == ["cd"] else set()
+            here, certain = set(found), False
+        elif words[:1] == ["eval"]:
+            for place in here:
+                found = found | places(" ".join(words[1:]), place, frozenset(found))
+            here, certain = set(found), False
+        elif words:
+            certain = False
+            # git, make and env run in the folder that each -C adds to.
+            run_in = [folder for flag, folder in zip(words, words[1:]) if flag == "-C"]
+            if run_in:
+                inner |= {os.path.normpath(os.path.join(place, *map(os.path.expanduser, run_in))) for place in here}
+            if script := shell_script(words):
+                inner |= {folder for place in here for folder in places(script, place, frozenset(found))}
+        if after == ";":
+            certain = plain
+    return {existing(folder) for folder in found | inner}
+
+
+def worked_in(command, cwd):
     """Locked repositories the command starts in, moves to, or writes into."""
-    places = {cwd}
-    for words, _, _ in segments(command):
-        if words[:1] == ["cd"] and len(words) > 1:
-            places.add(os.path.normpath(os.path.join(cwd, os.path.expanduser(words[1]))))
-    roots = set()
-    for place in places:
+    roots = {root_of(p) for p in places(command, cwd) | set(writes(command, cwd))}
+    return {r for r in roots if r and is_locked(r)}
+
+
+def repos_for(command, cwd):
+    """The repositories the command works in, and the locked ones directly below its folders."""
+    roots = worked_in(command, cwd)
+    for place in places(command, cwd):
         roots |= set(locked_near(place))
-    for target in writes(command, cwd):
-        root = root_of(target)
-        if root and is_locked(root):
-            roots.add(root)
     return [Repo(r) for r in sorted(roots)]
+
+
+def marks(repo, found, state):
+    """Each violation with the text of the files it names, so a second change to a file counts as new."""
+    texts = [[c.path, c.new] for c in repo.changes(pinned=state.get("pinned", {}).get(repo.root))]
+
+    def content(where):
+        paths = where.split(" :: ")[0]
+        named = {paths, *paths.split(", ")}
+        # A problem can name a folder, which stands for every file in it.
+        return json.dumps([t for t in texts if t[0] in named or any(t[0].startswith(f"{p}/") for p in named)])
+
+    return [[v.rule, v.where, hashlib.sha256(content(v.where).encode()).hexdigest()] for v in found]
+
+
+def meet(repos, state):
+    """Remember how each repository looked before the session's first command near it."""
+    seen = state.setdefault("first_seen", {})
+    for repo in repos:
+        # One it can't judge is not remembered: reading and putting back stay open, and all other work there is refused.
+        with contextlib.suppress(ValueError):
+            if repo.root not in seen:
+                seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state), state)}
+
+
+def untouched(repo, state):
+    """True when the repository is as the session first saw it, with every test that failed since still as it failed."""
+    kept = all(repo.now(path) == text for path, text in state.get("pinned", {}).get(repo.root, {}).items())
+    return kept and state.get("first_seen", {}).get(repo.root, {}).get("files") == repo.fingerprint()
+
+
+def added(repo, state):
+    """Violations in a repository beside the work that were not there when the session first saw it."""
+    if untouched(repo, state):
+        return []
+    found = current(repo, state)
+    old = state.get("first_seen", {}).get(repo.root, {}).get("found", [])
+    return [v for v, mark in zip(found, marks(repo, found, state)) if mark not in old]
 
 
 def names_path(pattern, path):
@@ -154,6 +251,7 @@ def script_targets(repo, command):
 def check_bash(command, cwd, state):
     try:
         repos = repos_for(command, cwd)
+        meet(repos, state)
         if reads_only(command):
             # git can start helpers its settings name, so what a read left alone is checked, not assumed.
             state.setdefault("before_read", {}).update({repo.root: repo.fingerprint() for repo in repos})
@@ -172,9 +270,10 @@ def check_bash(command, cwd, state):
         return [Violation(26, command[:77], "the lock cannot read this command; write it with plain quotes.")]
     if SELF_GRANT.search(command) and (targets or INLINE_WRITE.search(command)):
         found.append(Violation(26, command[:77], "this command names hook settings or lock state and writes files."))
+    inside = worked_in(command, cwd)
     for repo in repos:
         found += protected_targets(repo, targets + script_targets(repo, command), state)
-        found += current(repo, state)
+        found += current(repo, state) if repo.root in inside else added(repo, state)
     return found
 
 
@@ -196,6 +295,7 @@ def pre_tool_use(event, state):
     if tool == "Bash":
         return check_bash(data.get("command", ""), cwd, state)
     if tool in ("Edit", "Write", "NotebookEdit"):
+        meet([Repo(r) for r in locked_near(cwd)], state)
         return check_write(tool, data, cwd, state)
     if tool.startswith("mcp__") and MCP_WRITE.search(tool) and locked_near(cwd):
         return [Violation(26, tool, "writing or merging through GitHub goes around the lock.")]
@@ -230,13 +330,19 @@ def runs_inside(command, cwd, root):
 
 def after_tool(event, state):
     """Record test results and report anything a command left behind."""
-    command = (event.get("tool_input") or {}).get("command", "")
+    data = event.get("tool_input") or {}
+    command = data.get("command", "")
     cwd = event.get("cwd") or os.getcwd()
     failed = event.get("hook_event_name") == "PostToolUseFailure"
     response = event.get("tool_response")
     output = event.get("error", "") if failed else json.dumps(response) if response else ""
-    found = []
-    for repo in repos_for(command, cwd):
+    found, inside, repos = [], worked_in(command, cwd), repos_for(command, cwd)
+    if edited := data.get("file_path") or data.get("notebook_path"):
+        root = root_of(os.path.join(cwd, edited))
+        inside.add(root)
+        if root and is_locked(root) and root not in [repo.root for repo in repos]:
+            repos.append(Repo(root))
+    for repo in repos:
         test_command = repo.config["test_command"]
         if event.get("tool_name") == "Bash" and (TEST_RUN.search(command) or test_command in command):
             if FAILED.search(output.replace("\\n", "\n")):
@@ -246,9 +352,10 @@ def after_tool(event, state):
                         pinned.setdefault(change.path, change.new)
             elif not failed and finished(event) and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
                 state.setdefault("passed", {})[repo.root] = repo.fingerprint()
-        untouched = (event.get("tool_name") == "Bash" and reads_only(command)
+        only_read = (event.get("tool_name") == "Bash" and reads_only(command)
                      and state.get("before_read", {}).get(repo.root) == repo.fingerprint())
-        found += [] if untouched else current(repo, state)
+        if not only_read:
+            found += current(repo, state) if repo.root in inside else added(repo, state)
     return found
 
 
@@ -256,8 +363,13 @@ def stop(event, state):
     message = event.get("last_assistant_message", "")
     cwd = event.get("cwd") or os.getcwd()
     found = []
-    for repo in [Repo(r) for r in locked_near(cwd)]:
-        found += current(repo, state)
+    near = [Repo(r) for r in locked_near(cwd)]
+    # A session that ran nothing here first sees these repositories now.
+    meet(near, state)
+    for repo in near:
+        if repo.root != root_of(cwd) and untouched(repo, state):
+            continue
+        found += current(repo, state) if repo.root == root_of(cwd) else added(repo, state)
         if CLAIM.search(message) and repo.changes() and state.get("passed", {}).get(repo.root) != repo.fingerprint():
             found.append(Violation(15, repo.root,
                                    f"the full run `{repo.config['test_command']}` has not passed on this code."))
