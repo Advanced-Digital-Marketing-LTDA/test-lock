@@ -214,8 +214,10 @@ def meet(repos, state):
     """Remember how each repository looked before the session's first command near it."""
     seen = state.setdefault("first_seen", {})
     for repo in repos:
-        if repo.root not in seen:
-            seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state), state)}
+        # One it can't judge is not remembered: reading and putting back stay open, and all other work there is refused.
+        with contextlib.suppress(ValueError):
+            if repo.root not in seen:
+                seen[repo.root] = {"files": repo.fingerprint(), "found": marks(repo, current(repo, state), state)}
 
 
 def untouched(repo, state):
