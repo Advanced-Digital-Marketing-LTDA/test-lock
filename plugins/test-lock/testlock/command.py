@@ -20,6 +20,11 @@ FLAGS = {
 WRITERS = {"rm", "mv", "cp", "tee", "truncate", "shred", "install", "ln", "dd", "sed", "perl", "chmod", "rsync"}
 SHELLS = {"bash", "sh", "zsh"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
+# Words that can stand before a command in the same shell.
+OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
+TEST_WORD = re.compile(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b")
+# A folder in a path or an address, with its slash.
+_FOLDER = re.compile(r"""([^\s/'"=]+)/""")
 
 
 # What the shell sets apart as it reads: quoted text, comments and here-documents, whichever starts first.
@@ -109,6 +114,44 @@ def reads_only(command):
     return all(_reading(command))
 
 
+def opening(words):
+    """The words that open a simple command before its program: assignments, and shell words such as `then`."""
+    return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
+
+
+def _only_talks(words):
+    """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
+    program, args = os.path.basename(words[0]) if words else "", words[1:]
+    if any("$(" in w or "`" in w for w in args):
+        return False
+    if program == "gh":
+        return args[:1] not in (["codespace"], ["cs"])
+    if program == "git":
+        while args[:1] == ["-C"]:
+            args = args[2:]
+        # An option ahead of the subcommand can set an alias, and an alias can be named after a test.
+        if not args or args[0].startswith("-") or TEST_WORD.search(args[0]) or args[0] in ("bisect", "submodule"):
+            return False
+        return args[0] != "rebase" or not any(re.match(r"--e|-\w*x", w) for w in args)
+    return program in ("curl", "wget")
+
+
+def runs_tests(words):
+    """True when a simple command names a test runner or a script called after a test.
+
+    A folder on the way counts only when its whole name says so: test/run.sh does, test-tools/build.sh does not."""
+    if _only_talks(words[opening(words):]):
+        return False
+    return bool(TEST_WORD.search(_FOLDER.sub(lambda m: m[0] if TEST_WORD.fullmatch(m[1]) else "", " ".join(words))))
+
+
+def starts_tests(command):
+    """True when any part of a command may run tests, a script typed into it included."""
+    if "<<" in command and TEST_WORD.search(command):
+        return True
+    return any(runs_tests(words) and not reads for (words, _, _), reads in zip(segments(command), _reading(command)))
+
+
 def _after(parsed, index):
     """The separator that takes a command's result and the words after it, looking past the brackets around it."""
     while parsed[index][2] == ")" and index + 1 < len(parsed) and not parsed[index + 1][0]:
@@ -181,11 +224,11 @@ def check_command(command, test_command=""):
         for rule, pattern in rules:
             if re.search(pattern, text):
                 found.append(Violation(rule, short, "this command weakens or skips a check."))
-        runs_tests = re.search(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b", text)
+        tests = runs_tests(words)
         separator, following = _after(parsed, index)
-        if runs_tests and separator == "|" and "pipefail" not in command:
+        if tests and separator == "|" and "pipefail" not in command:
             found.append(Violation(13, short, "the pipe hides the test command's exit code; add 'set -o pipefail;'."))
-        if runs_tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
+        if tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
             if following != ["exit", "$?"] and following[:2] != ["echo", "$?"]:
                 found.append(Violation(13, short, "hides the test command's failure."))
         if words and os.path.basename(words[0]) in SHELLS and "-c" in words[:-1]:

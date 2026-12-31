@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass
 
-from .paths import category
+from .paths import CHECK_SCRIPT, category
 
 LANGS = {
     "rs": "rust", "py": "python", "js": "js", "jsx": "js", "ts": "js", "tsx": "js", "mjs": "js", "cjs": "js",
@@ -179,10 +179,25 @@ def _go(text):
     return found
 
 
+# An assertion that is made, not one that is only imported.
+_MAKES_CHECKS = re.compile(r"\b(?:assert[\w.]*!?|expect)\s*\(|^\s*assert\w*[ \t]+[^\s=]", re.M)
+_REMARK = re.compile(r"^\s*(?:#|//).*$", re.M)
+
+
+def kind_of(path, text, judge_globs=()):
+    """The category of a file with this text. A scripts/test-* file is a test when it makes checks."""
+    kind = category(path, judge_globs)
+    if kind != "source" or not CHECK_SCRIPT.match(path) or not text or not is_code(path, text):
+        return kind
+    lang = language(path)
+    code = _REMARK.sub("", text) if lang == "other" else mask(text, lang)
+    return "test" if _MAKES_CHECKS.search(code) else kind
+
+
 def units(path, text):
     lang = language(path)
     # Only Rust keeps tests beside product code; elsewhere a test runner reads test files.
-    if lang != "rust" and category(path) != "test":
+    if lang != "rust" and kind_of(path, text) != "test":
         return []
     finder = {"rust": _rust, "python": _python, "js": _js, "go": _go}.get(lang)
     return finder(text) if finder and text else []

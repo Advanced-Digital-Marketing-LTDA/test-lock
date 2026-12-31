@@ -13,14 +13,13 @@ from pathlib import Path
 
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
-from .command import SHELLS, check_command, reads_only, segments, writes
+from .command import OPENERS, SHELLS, check_command, opening, reads_only, segments, starts_tests, writes
 from .guard import install_pre_push, installed
-from .repo import Repo, is_locked, locked_near, read, root_of
+from .repo import Repo, is_locked, locked_near, read, root_of, show
 
 PROTECTED = {"test": 12, "case": 9, "snapshot": 5, "judge": 14, "lock": 26, "rules": 26}
 MCP_WRITE = re.compile(r"merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file")
 FAILED = re.compile(r"test result: FAILED|\b[1-9]\d* failed\b|--- FAIL|^FAIL\b|panicked at|AssertionError", re.M)
-TEST_RUN = re.compile(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b")
 CLAIM = re.compile(r"\btests?\b[^.\n]{0,60}\b(pass(ed|es|ing)?|green)\b|\bCI\b[^.\n]{0,20}\bgreen\b|" + UNBACKED_CLAIM, re.I)
 # A script handed to an interpreter that writes or removes files.
 INLINE_WRITE = re.compile(r"\b(python3?|node|ruby|perl)\b[^\n]*(\s-[ce]\b|<<)")
@@ -34,8 +33,6 @@ RESTORE = re.compile(
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
-# Words that can stand before a command in the same shell.
-OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
 
 
 def home():
@@ -104,11 +101,6 @@ def off_limits(path):
     claude = str(home())
     return any(path == os.path.join(claude, n) or path.startswith(os.path.join(claude, n) + os.sep)
                for n in ("plugins", "test-lock", "settings.json", "settings.local.json"))
-
-
-def opening(words):
-    """The words that open a simple command before its program: assignments, and shell words such as `then`."""
-    return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
 
 
 def shell_script(words):
@@ -255,7 +247,8 @@ def names_path(pattern, path):
 
 
 def protected_targets(repo, targets, state):
-    tracked = repo.tracked(repo.base) | set(state.get("pinned", {}).get(repo.root, {}))
+    pinned = state.get("pinned", {}).get(repo.root, {})
+    tracked = repo.tracked(repo.base) | set(pinned)
     approved = approved_for(repo.root)
     found = []
     for target in targets:
@@ -267,7 +260,7 @@ def protected_targets(repo, targets, state):
         if repo.category(relative) in ("lock", "judge", "snapshot"):
             hit.add(relative)
         for path in sorted(hit):
-            kind = repo.category(path)
+            kind = repo.category(path, show(repo.root, repo.base, path), pinned.get(path))
             if kind in PROTECTED and path not in approved and not (repo.installing and kind in ("lock", "judge", "rules")):
                 found.append(Violation(PROTECTED[kind], path, "this command would create, change or delete it."))
     return found
@@ -376,11 +369,11 @@ def after_tool(event, state):
             repos.append(Repo(root))
     for repo in repos:
         test_command = repo.config["test_command"]
-        if event.get("tool_name") == "Bash" and (TEST_RUN.search(command) or test_command in command):
+        if event.get("tool_name") == "Bash" and (starts_tests(command) or test_command in command):
             if FAILED.search(output.replace("\\n", "\n")):
                 pinned = state.setdefault("pinned", {}).setdefault(repo.root, {})
                 for change in repo.changes():
-                    if change.new is not None and repo.category(change.path) == "test":
+                    if change.new is not None and repo.category(change.path, change.old, change.new) == "test":
                         pinned.setdefault(change.path, change.new)
             elif not failed and finished(event) and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
                 state.setdefault("passed", {})[repo.root] = repo.fingerprint()
