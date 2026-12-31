@@ -112,12 +112,36 @@ def opening(words):
 
 
 def shell_script(words):
-    """The script a command hands to a shell, as in `env bash -c 'cd repo'`, or None."""
+    """The words before the shell a command starts, as in `env bash -c 'cd repo'`, and the script it is given, or None."""
     shell = next((i for i, w in enumerate(words) if os.path.basename(w) in SHELLS), len(words))
     for flag, script in zip(words[shell + 1:], words[shell + 2:]):
         if re.fullmatch(r"-\w*c", flag):
-            return script
-    return None
+            return words[:shell], script
+    return words, None
+
+
+def run_in(words, here):
+    """The folders a program runs in when its options name one, or the ones it is started from."""
+    given = []
+    for word, after in zip(words, [*words[1:], ""]):
+        if word in ("-C", "--chdir", "--directory"):
+            given.append(after)
+        elif glued := re.fullmatch(r"(?:-C|--chdir=|--directory=)(.+)", word):
+            given.append(glued[1])
+    if not given:
+        return here
+    # git and make add several up. For env the last one wins.
+    ways = [given, *([folder] for folder in given)]
+    return {os.path.normpath(os.path.join(place, *map(os.path.expanduser, way))) for place in here for way in ways}
+
+
+def started(words, here, found):
+    """The folders a program, or the script it hands to a shell, works in."""
+    before, script = shell_script(words)
+    starts = run_in(before, here)
+    if script is None:
+        return starts
+    return starts | {folder for place in starts for folder in places(script, place, frozenset(found))}
 
 
 def existing(path):
@@ -153,12 +177,7 @@ def places(command, cwd, known=frozenset()):
             here, certain = set(found), False
         elif words:
             certain = False
-            # git, make and env run in the folder that each -C adds to.
-            run_in = [folder for flag, folder in zip(words, words[1:]) if flag == "-C"]
-            if run_in:
-                inner |= {os.path.normpath(os.path.join(place, *map(os.path.expanduser, run_in))) for place in here}
-            if script := shell_script(words):
-                inner |= {folder for place in here for folder in places(script, place, frozenset(found))}
+            inner |= started(words, here, found)
         if after == ";":
             certain = plain
     return {existing(folder) for folder in found | inner}
