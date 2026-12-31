@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .borrowed import added_findings
 from .catalog import Violation
-from .code import language, mask, split, test_headers, units
+from .code import is_code, language, mask, split, test_headers, units
 from .paths import category
 
 
@@ -232,6 +232,14 @@ def _touches_product(change, judge_globs):
     if category(change.path, judge_globs) != "source" or language(change.path) == "other":
         return False
     return split(change.path, change.old)[0].strip() != split(change.path, change.new)[0].strip()
+
+
+def touches_code(change, judge_globs):
+    """True when product code changed, in any language."""
+    if language(change.path) != "other":
+        return _touches_product(change, judge_globs)
+    return category(change.path, judge_globs) == "source" and (
+        is_code(change.path, change.old) or is_code(change.path, change.new))
 
 
 def _shape(path):

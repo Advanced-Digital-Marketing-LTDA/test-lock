@@ -5,6 +5,8 @@ A full run takes hours, so this tests a sample drawn from the mutant names. Pass
 
 mutmut needs the package at the top of its working directory, so this copies it into one.
 The copy runs 3 generated cases per property, which can only kill fewer mutants than a full run.
+
+In a GitHub job it leaves the sample and what became of each mutant in $TEST_LOCK_EVIDENCE.
 Needs: pip install mutmut==3.10.0 pytest==9.2.0 hypothesis==6.179.0
 """
 import json
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 GOAL = 80
@@ -34,13 +37,31 @@ also_copy=
     testlock
     tests
     plugins
+    scripts
     templates
     run.py
 pytest_add_cli_args_test_selection=tests
 """
 
 
+# What the proof format calls each result. Whatever is not here broke the run, not a test.
+OUTCOMES = {"killed": "caught", "survived": "survived", "no tests": "survived", "timeout": "timeout"}
+
+
+def not_caught(statuses):
+    """The mutants that no failing test caught. One that hangs or crashes the run has not failed a test."""
+    return sorted(name for name, status in statuses.items() if status != "killed")
+
+
+def leave_evidence(folder, statuses, started, ended):
+    rows = [{"id": name, "outcome": OUTCOMES.get(status, "invalid"), "started": started, "ended": ended}
+            for name, status in sorted(statuses.items())]
+    (folder / "breaks.json").write_text(json.dumps({"ids": sorted(statuses)}))
+    (folder / "faults.json").write_text(json.dumps({"results": rows}))
+
+
 def main():
+    started = datetime.now(timezone.utc).isoformat()
     with tempfile.TemporaryDirectory() as box:
         work = Path(box)
         skip = shutil.ignore_patterns("__pycache__", ".hypothesis")
@@ -49,6 +70,7 @@ def main():
         shutil.copytree(ROOT / "plugins" / "test-lock" / "templates", work / "templates")
         shutil.copy(ROOT / "plugins" / "test-lock" / "run.py", work / "run.py")
         shutil.copytree(ROOT / "tests", work / "tests", ignore=skip)
+        shutil.copytree(ROOT / "scripts", work / "scripts", ignore=skip)
         (work / "tests" / "conftest.py").write_text(CONFTEST)
         (work / "setup.cfg").write_text(CONFIG)
         # A run's evidence names the lock's own commit, so the copy needs one.
@@ -67,10 +89,13 @@ def main():
             codes.update(json.loads(meta.read_text())["exit_code_by_key"])
     from mutmut.stats import status_by_exit_code
 
-    survivors = sorted(n for n in chosen if status_by_exit_code[codes[n]] not in ("killed", "timeout", "segfault"))
+    statuses = {n: status_by_exit_code[codes[n]] for n in chosen}
+    if "TEST_LOCK_EVIDENCE" in os.environ:
+        leave_evidence(Path(os.environ["TEST_LOCK_EVIDENCE"]), statuses, started, datetime.now(timezone.utc).isoformat())
+    survivors = not_caught(statuses)
     killed = len(chosen) - len(survivors)
     score = 100 * killed / len(chosen)
-    print("\n".join(f"{status_by_exit_code[codes[n]]}: {n}" for n in survivors))
+    print("\n".join(f"{statuses[n]}: {n}" for n in survivors))
     print(f"{killed} of {len(chosen)} sampled mutants killed, of {len(names)} in all: {score:.1f}% (goal {GOAL}%)")
     return 0 if score >= GOAL else 1
 

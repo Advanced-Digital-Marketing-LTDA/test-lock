@@ -30,7 +30,7 @@ Then, in Settings > Rules > Rulesets for the main branch: require a pull request
 | GitHub jobs: the base branch's tests, saved cases, snapshots and test settings run against the change and against the merge result | Every pull request |
 | GitHub job: mutation tests on the changed code | Every pull request |
 | GitHub job: private acceptance cases from another repository, showing only pass or fail | Every pull request, if set up |
-| GitHub job: one summary of the run in the [proof format](plugins/test-lock/PROOF.md), failing when a record is missing | Every pull request |
+| GitHub job: one summary of the run in the [proof format](plugins/test-lock/PROOF.md), failing when a record, a test's result or the mutation results of changed code are missing | Every pull request |
 | GitHub job: an issue for each scheduled run that fails or does not happen, closed by a newer pass | Daily, if set up |
 | Deny rules and sandbox | Claude Code started in the repository |
 

@@ -14,6 +14,18 @@ def language(path):
     return LANGS.get(path.rsplit(".", 1)[-1], "other")
 
 
+# Files that hold data, settings or prose rather than code.
+DATA = frozenset("""adoc avif cfg conf css csv editorconfig gif gitattributes gitignore gitkeep gitmodules html ico ini
+jpeg jpg json json5 jsonc jsonl less lock map md mdx mod mp3 mp4 otf pdf png properties rst sass scss snap sum svg toml
+tsv ttf txt webp woff woff2 work xml yaml yml""".split())
+
+
+def is_code(path, text):
+    """True for a file that runs, in any language. One without a suffix has to say what runs it."""
+    name = path.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() not in DATA if "." in name else (text or "").startswith("#!")
+
+
 _STRINGS = {
     "rust": r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\\n])\'',
     "python": r'""".*?"""|\'\'\'.*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',

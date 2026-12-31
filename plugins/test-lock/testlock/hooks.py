@@ -1,8 +1,11 @@
 """Claude Code hook events."""
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shlex
+import tempfile
 from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
@@ -48,7 +51,18 @@ def load(name):
 
 
 def save(name, data):
-    (state_dir() / f"{name}.json").write_text(json.dumps(data))
+    """Swap the whole file in, so nobody reads half of one."""
+    with tempfile.NamedTemporaryFile("w", dir=state_dir(), delete=False) as handle:
+        json.dump(data, handle)
+    os.replace(handle.name, state_dir() / f"{name}.json")
+
+
+@contextlib.contextmanager
+def held(name):
+    """Hook calls run at once. One at a time may read, change and save a state file."""
+    with open(state_dir() / f"{name}.lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def session(event):
@@ -194,7 +208,15 @@ def is_full_run(command, test_command):
     parts = [w for w, targets, _ in segments(command) if w and not targets]
     if len(parts) == 2 and parts[0][0] == "cd":
         parts = parts[1:]
-    return len(parts) == 1 and parts[0] == wanted and not re.search(r"[|>]|;|\|\|", command)
+    # A single & starts the command and leaves it running.
+    return len(parts) == 1 and parts[0] == wanted and not re.search(r"[|>;]|(?<!&)&(?!&)", command)
+
+
+def finished(event):
+    """True when the command ended before this event. One left running in the background has no result yet."""
+    asked, response = event.get("tool_input") or {}, event.get("tool_response")
+    answered = response if isinstance(response, dict) else {}
+    return not (asked.get("run_in_background") or answered.get("backgroundTaskId") or answered.get("interrupted"))
 
 
 def runs_inside(command, cwd, root):
@@ -222,7 +244,7 @@ def after_tool(event, state):
                 for change in repo.changes():
                     if change.new is not None and repo.category(change.path) == "test":
                         pinned.setdefault(change.path, change.new)
-            elif not failed and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
+            elif not failed and finished(event) and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
                 state.setdefault("passed", {})[repo.root] = repo.fingerprint()
         untouched = (event.get("tool_name") == "Bash" and reads_only(command)
                      and state.get("before_read", {}).get(repo.root) == repo.fingerprint())
@@ -259,21 +281,27 @@ def user_prompt(event, state):
         state["tests_only"] = True
     grants = re.findall(r"^\s*approve test-lock:\s*(.+)$", prompt, re.I | re.M)
     if grants:
-        approvals = load("approvals")
-        for root in locked_near(event.get("cwd") or os.getcwd()):
-            paths = [p for line in grants for p in re.split(r"[,\s]+", line) if p]
-            approvals[root] = sorted(set(approvals.get(root, [])) | set(paths))
-        save("approvals", approvals)
+        with held("approvals"):
+            approvals = load("approvals")
+            for root in locked_near(event.get("cwd") or os.getcwd()):
+                paths = [p for line in grants for p in re.split(r"[,\s]+", line) if p]
+                approvals[root] = sorted(set(approvals.get(root, [])) | set(paths))
+            save("approvals", approvals)
 
 
 def run(name, event):
     """Returns (exit code, stderr text)."""
-    key = session(event)
-    state = load(key)
     if name == "session-start":
         for root in filter(installed, locked_near(event.get("cwd") or os.getcwd())):
             install_pre_push(root)
         return 0, ""
+    with held(session(event)):
+        return handle(name, event)
+
+
+def handle(name, event):
+    key = session(event)
+    state = load(key)
     if name == "user-prompt":
         user_prompt(event, state)
         save(key, state)

@@ -34,9 +34,18 @@ def arguments(parser):
                         help="private acceptance cases, as owner/repository@commit")
     parser.add_argument("--cases-command", help="command that runs the cases in $TEST_LOCK_CASES")
     parser.add_argument("--tool", action="append", default=[], help="tool whose --version each job records")
-    parser.add_argument("--artifact", action="append", default=[], help="glob of built files whose digests are recorded")
+    parser.add_argument("--artifact", action="append", default=[],
+                        help="glob of files that setup builds and the tests must not change")
+    parser.add_argument("--junit", action="append", default=[], help="glob of the JUnit reports the test command writes")
+    parser.add_argument("--min-score", type=share, help="share of the breaks the tests must catch, above 0 and up to 1")
     parser.add_argument("--watch", action="append", default=[], type=limit,
                         help="scheduled workflow file and the hours it may be silent, as nightly.yml=36")
+
+
+def share(text):
+    if not 0 < float(text) <= 1:
+        raise argparse.ArgumentTypeError("give a share above 0 and up to 1, as 0.8")
+    return float(text)
 
 
 def limit(text):
@@ -101,6 +110,8 @@ def run(args):
          "judge_globs": args.judge, **({"setup_command": args.setup} if args.setup else {}),
          **({"cases_command": args.cases_command} if args.cases else {}),
          **({"tools": args.tool} if args.tool else {}), **({"artifacts": args.artifact} if args.artifact else {}),
+         **({"junit": args.junit} if args.junit else {}),
+         **({"min_score": args.min_score} if args.min_score else {}),
          **({"watch": dict(args.watch)} if args.watch else {})}, indent=2) + "\n")
     skip = shutil.ignore_patterns("__pycache__")
     for name in ("testlock", "templates"):

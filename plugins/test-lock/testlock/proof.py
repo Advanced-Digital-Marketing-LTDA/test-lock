@@ -67,8 +67,15 @@ class _Verdict:
             self.evidence("old timestamp", where)
         self.seconds += (ended - started).total_seconds()
 
+    def gaps(self, rows):
+        """What trusted code could not check, unless the owner excepted it."""
+        for row in rows:
+            if row["id"] not in self.excepted:
+                self.evidence(row["kind"], row["id"])
+
     def tests(self, reports):
         jobs = self.plan["jobs"]
+        self.gaps(self.plan.get("gaps", []))
         shards = Counter((r["job"], r["shard"]) for r in reports)
         planned = {(job, shard) for job, spec in jobs.items() for shard in range(1, spec["shards"] + 1)}
         for key in shards.keys() - planned:
@@ -84,8 +91,9 @@ class _Verdict:
             self.identity(report, where)
             if not report["tools"]:
                 self.evidence("no tool versions", where)
-            if report["digests"] != self.plan["digests"]:
+            if report["digests"] != jobs.get(job, {}).get("digests", self.plan["digests"]):
                 self.evidence("mismatched digests", where)
+            self.gaps(report.get("gaps", []))
             for row in report["results"]:
                 test = row["test"]
                 done[job, test] += 1
