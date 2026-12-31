@@ -43,6 +43,20 @@ def _blank(text):
 _WORD = re.compile(r"(['\"`])[\w.@~/-]*\1")
 
 
+def _pattern(lang):
+    """Matches each string, as `s`, and each comment, as `c`."""
+    return re.compile(f"(?P<s>{_STRINGS[lang].replace(chr(92) + '1', '(?P=h)').replace('r(#*)', 'r(?P<h>#*)')})"
+                      f"|(?P<c>{_COMMENTS[lang]})", re.S)
+
+
+def trimmed(text, lang):
+    """The text without the blanks at the end of its lines, which count only inside a string."""
+    if lang not in _STRINGS:
+        return text
+    strings = [m.span() for m in _pattern(lang).finditer(text) if m["s"] is not None]
+    return re.sub(r"[ \t]+$", lambda m: m[0] if any(a < m.start() < b for a, b in strings) else "", text, flags=re.M)
+
+
 def mask(text, lang, strings=True):
     """Blank out comments (and strings), keeping every offset and line.
 
@@ -50,8 +64,6 @@ def mask(text, lang, strings=True):
     """
     if lang not in _STRINGS:
         return text
-    pattern = re.compile(f"(?P<s>{_STRINGS[lang].replace(chr(92) + '1', '(?P=h)').replace('r(#*)', 'r(?P<h>#*)')})"
-                         f"|(?P<c>{_COMMENTS[lang]})", re.S)
 
     def swap(match):
         if match.group("c") is not None:
@@ -61,7 +73,7 @@ def mask(text, lang, strings=True):
             return quoted if _WORD.fullmatch(quoted) else _blank(quoted)
         return _blank(quoted) if strings else quoted
 
-    return pattern.sub(swap, text)
+    return _pattern(lang).sub(swap, text)
 
 
 def closing(masked, start, pair="{}"):

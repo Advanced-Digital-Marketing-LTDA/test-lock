@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from .borrowed import added_findings, comments
 from .catalog import Violation
-from .code import is_code, kind_of, language, mask, split, test_headers, units
+from .code import is_code, kind_of, language, mask, split, test_headers, trimmed, units
 
 
 @dataclass(frozen=True)
@@ -174,14 +174,38 @@ SNAPSHOT = re.compile(r"\btoMatch(?:Inline)?Snapshot\b|\btoMatchFileSnapshot\b|\
                       r"\bassert_(?:\w+_)?snapshot!|\bcupaloy\.|\bsnaps\.Match")
 
 
-def frame(path, text):
-    """What a file holds around its tests, as lines. Their indentation counts, as it is code in Python."""
-    kept, at = [], 0
+_BLANK_LINES = re.compile(r"\A(?:[ \t]*\n)+")
+
+
+def _around(path, text):
+    """The parts of a file before, between and after its tests, as they are but for blank lines next to a test."""
+    kept, at, text = [], 0, trimmed(text, language(path))
     for unit in sorted(units(path, text), key=lambda u: u.start):
         if unit.start >= at:
             kept.append(text[at:unit.start])
-            at = unit.end
-    return "\n".join(line.rstrip() for line in "\n".join([*kept, text[at:]]).split("\n") if line.strip())
+            # The `;` after a JavaScript test goes with the test.
+            at = re.compile(r"[ \t]*;?").match(text, unit.end).end()
+    return [part for part in (_BLANK_LINES.sub("", part).rstrip() for part in [*kept, text[at:]]) if part]
+
+
+def frame(path, text):
+    """What a file holds around its tests."""
+    return "\n".join(_around(path, text))
+
+
+def same_frame(path, old, new):
+    """True when both hold the same around their tests. Only where one of them has a test are blank lines free."""
+    mine, other = _around(path, old), _around(path, new)
+    while mine and other:
+        if len(mine[0]) > len(other[0]):
+            mine, other = other, mine
+        short, long = mine.pop(0), other.pop(0)
+        rest = long[len(short):]
+        if not long.startswith(short) or rest and not _BLANK_LINES.match(rest):
+            return False
+        if rest:
+            other.insert(0, _BLANK_LINES.sub("", rest))
+    return not mine and not other
 
 
 def existing(path, text, blocks=frozenset(), own_packages=()):
@@ -254,7 +278,7 @@ class Opened:
         before, after = (Counter(u.text for u in units(path, t)) for t in (self.text, new))
         if before - listed - after:
             return 12, "a test that is not on the list was changed or removed."
-        if not self.around and new is not None and frame(path, self.text) != frame(path, new):
+        if not self.around and new is not None and not same_frame(path, self.text, new):
             return 3, "the code around the listed tests was changed."
         gone = listed - after
         if self.remarked(path, new):

@@ -8,7 +8,7 @@ from fnmatch import fnmatch
 from functools import cached_property
 
 from .catalog import Violation
-from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks
+from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks, same_frame
 from .command import segments
 from .code import kind_of, language, units
 from .paths import category
@@ -316,7 +316,7 @@ class Repo:
             now = self.now(path)
             if now is None:
                 continue
-            if not was.standing(path, now) and not (was.around and frame(path, now) == frame(path, was.text)):
+            if not was.standing(path, now) and not (was.around and same_frame(path, was.text, now)):
                 done.append(path)
         return done
 
