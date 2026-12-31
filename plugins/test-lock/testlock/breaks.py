@@ -93,7 +93,8 @@ def _js(text, masked):
         before = masked[masked.rfind("\n", 0, m.start()) + 1:m.start()]
         if _JS_TYPE.search(before) or _JS_RESULT.match(masked, m.end()):
             continue
-        named = re.search(r"([\w$]+)\s*[=:]\s*(?:async\s*)?(?:<[^>()]*>\s*)?\(?[^()]*\)?[^()=]*$", before)
+        # The name stands close by. A minified file is one long line.
+        named = re.search(r"([\w$]+)\s*[=:]\s*(?:async\s*)?(?:<[^>()]*>\s*)?\(?[^()]*\)?[^()=]*$", before[-200:])
         name = named[1] if named else "a function"
         if masked[m.end():m.end() + 1] == "{":
             yield Function(name, m.end() + 1, " ", " ", "if (true) { return undefined; }", "if (true) { return true; }")
@@ -167,7 +168,7 @@ def functions(path, text):
     return [f for f in _READERS[lang](text, mask(text, lang)) if not any(a <= f.at < b for a, b in tests)]
 
 
-def _at(path, lang, function, statement, kind):
+def _at(path, function, statement, kind):
     if function.expression:
         text = '(() => { throw new Error("test-lock"); })() ||' if kind == "crash" else statement
         return Break(path, function.at, function.at, f"{text} ", kind, function.name)
@@ -177,13 +178,12 @@ def _at(path, lang, function, statement, kind):
 def crashes(path, text):
     """One break for each function, which stops it at its first line."""
     lang = language(path)
-    return [_at(path, lang, f, CRASH[lang], "crash") for f in functions(path, text)]
+    return [_at(path, f, CRASH[lang], "crash") for f in functions(path, text)]
 
 
 def hollows(path, text, kind):
     """One break for each function, which returns nothing (`empty`) or `true` in place of its work."""
-    lang = language(path)
-    return [_at(path, lang, f, getattr(f, kind), kind) for f in functions(path, text) if getattr(f, kind)]
+    return [_at(path, f, getattr(f, kind), kind) for f in functions(path, text) if getattr(f, kind)]
 
 
 _SWAPS = {"===": "!==", "!==": "===", "==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<=", "+": "-", "-": "+",
