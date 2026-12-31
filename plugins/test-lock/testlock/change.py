@@ -175,13 +175,13 @@ SNAPSHOT = re.compile(r"\btoMatch(?:Inline)?Snapshot\b|\btoMatchFileSnapshot\b|\
 
 
 def frame(path, text):
-    """What a file holds around its tests, as lines."""
+    """What a file holds around its tests, as lines. Their indentation counts, as it is code in Python."""
     kept, at = [], 0
     for unit in sorted(units(path, text), key=lambda u: u.start):
         if unit.start >= at:
             kept.append(text[at:unit.start])
             at = unit.end
-    return "\n".join(_lines("\n".join([*kept, text[at:]])))
+    return "\n".join(line.rstrip() for line in "\n".join([*kept, text[at:]]).split("\n") if line.strip())
 
 
 def existing(path, text, blocks=frozenset(), own_packages=()):
