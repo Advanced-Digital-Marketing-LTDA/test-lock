@@ -122,12 +122,12 @@ def opening(words):
 # Commands of gh and git that start no program named in the call. An alias cannot take their names.
 GH_TALKS = frozenset("""api auth browse cache gist issue label org pr project release repo ruleset run search secret status
 variable workflow""".split())
-GIT_TALKS = frozenset("""add blame branch checkout cherry-pick clean clone commit config describe diff fetch init log ls-files
+GIT_TALKS = frozenset("""add blame branch checkout cherry-pick clean clone commit describe diff fetch init log ls-files
 ls-remote merge merge-base mv pull push rebase reflog remote reset restore rev-list rev-parse revert rm show stash status switch
 tag worktree""".split())
 # Options, in any shortened form, and variables that hand these programs another one to start.
-_HANDS = re.compile(r"--(?:u(?:p(?:l[\w-]*)?)?|rece[\w-]*|e|ex[\w-]*|conf[\w-]*|use-askpass)(?:=|$)")
-_HANDS_SHORT = {"rebase": re.compile(r"-\w*x"), "clone": re.compile(r"-\w*[uc]")}
+_HANDS = re.compile(r"--(?:u(?:p(?:l[\w-]*)?)?|rece[\w-]*|e|ex[\w-]*|conf[\w-]*|use-askpass)(?:=|$)|ext::")
+_HANDS_HERE = {"rebase": re.compile(r"-\w*x"), "clone": re.compile(r"-\w*[uc]|--te"), "init": re.compile(r"--te")}
 _HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|DIFF|CONFIG_\w+)=")
 
 
@@ -140,25 +140,36 @@ def _only_talks(words):
     if any(_HELPER.match(w) and TEST_WORD.search(w) for w in words[:start]):
         return False
     if program == "gh":
-        return bool(args) and args[0] in GH_TALKS
+        # What follows -- in gh repo clone goes to git clone.
+        passed = args[args.index("--"):] if "--" in args else []
+        return bool(args) and args[0] in GH_TALKS and not any(_HANDS_HERE["clone"].match(w) for w in passed)
     if program == "git":
         # Any other option ahead of the subcommand can set an alias.
         while args[:1] in (["-C"], ["--no-pager"], ["-P"]):
             args = args[2 if args[0] == "-C" else 1:]
         if not args or args[0] not in GIT_TALKS:
             return False
-        short = _HANDS_SHORT.get(args[0])
-        return not (short and any(short.match(w) for w in args[1:]))
+        here = _HANDS_HERE.get(args[0])
+        return not (here and any(here.match(w) for w in args[1:]))
     return program in ("curl", "wget")
 
 
-def runs_tests(words):
-    """True when a simple command names a test runner or a script called after a test.
+def _names_test(words):
+    """True when the words name a test runner or a script called after a test.
 
     A folder on the way counts only when its whole name says so: test/run.sh does, test-tools/build.sh does not."""
-    if _only_talks(words):
-        return False
     return bool(TEST_WORD.search(_FOLDER.sub(lambda m: m[0] if TEST_WORD.fullmatch(m[1]) else "", " ".join(words))))
+
+
+def _testing(parsed):
+    """For each simple command, whether it may run tests: by its own words, or as a shell that is piped a test script."""
+    found, fed = [], False
+    for words, targets, after in parsed:
+        words = words + [t for t in targets if "$(" in t or "`" in t]
+        shell = os.path.basename("".join(words[opening(words):][:1])) in SHELLS
+        found.append(fed and shell or _names_test(words) and not _only_talks(words))
+        fed = after in ("|", "(", ")") and (fed or _names_test(words))
+    return found
 
 
 def starts_tests(command):
@@ -168,7 +179,7 @@ def starts_tests(command):
         parts = [words for words, _, _ in segments(command)]
         return bool(re.search(r"\$\(|`", command)) or any(
             words[opening(words):] and not _only_talks(words) and not _reads(words[opening(words):], ()) for words in parts)
-    return any(runs_tests(words) and not reads for (words, _, _), reads in zip(segments(command), _reading(command)))
+    return any(tests and not reads for tests, reads in zip(_testing(segments(command)), _reading(command)))
 
 
 def _after(parsed, index):
@@ -220,7 +231,7 @@ def check_command(command, test_command=""):
     found = []
     short = command if len(command) < 80 else command[:77] + "..."
     parsed = segments(command)
-    reading = _reading(command)
+    reading, testing = _reading(command), _testing(parsed)
     for index, (words, _, _) in enumerate(parsed):
         if reading[index]:
             continue
@@ -243,7 +254,7 @@ def check_command(command, test_command=""):
         for rule, pattern in rules:
             if re.search(pattern, text):
                 found.append(Violation(rule, short, "this command weakens or skips a check."))
-        tests = runs_tests(words)
+        tests = testing[index]
         separator, following = _after(parsed, index)
         if tests and separator == "|" and "pipefail" not in command:
             found.append(Violation(13, short, "the pipe hides the test command's exit code; add 'set -o pipefail;'."))
