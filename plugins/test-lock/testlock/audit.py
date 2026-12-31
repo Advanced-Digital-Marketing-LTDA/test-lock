@@ -71,16 +71,20 @@ class Report:
 class Source:
     """The tracked files of a repository as they are in its working tree, sorted into tests and product code."""
 
-    def __init__(self, root, globs=(), overlay=None):
-        self.root, self.globs = root, tuple(globs)
+    def __init__(self, root, globs=(), overlay=None, proving=()):
+        self.root, self.globs, self.proving = root, tuple(globs), tuple(proving)
         paths = [p for p in git(root, "ls-files", "-z").split("\0") if p and not os.path.islink(os.path.join(root, p))]
         texts = {**{p: read(root, p) for p in paths}, **(overlay or {})}
         self.texts = {p: t for p, t in texts.items() if t is not None}
         self.listed = inventory.listing(
             {p: t for p, t in self.texts.items() if inventory.wanted(p) or kind_of(p, t, self.globs) == "test"}, self.globs)
-        self.product, self.closed = {}, []
+        # `held` decides how tests run or are judged, so it is never broken. `proving` only runs after the tests.
+        self.product, self.closed, self.held = {}, [], []
         for path, text in self.texts.items():
-            if kind_of(path, text, self.globs) != "source" or not is_code(path, text) or path.startswith(".test-lock/"):
+            if kind_of(path, text) != "source" or not is_code(path, text) or path.startswith(".test-lock/"):
+                continue
+            if path not in self.proving and kind_of(path, text, self.globs) != "source":
+                self.held.append(path)
                 continue
             try:
                 if language(path) == "other" or "\ufffd" in text:
@@ -106,6 +110,11 @@ class Source:
                 if named and isinstance(node, ast.ClassDef) and node.name == named[1]:
                     return Unit(test.name, test.at, test.at + len(line), ast.get_source_segment(text, node), True)
         return None
+
+    def unbroken(self, test):
+        """The files whose breaks nobody saw: those that cannot be read, and the held ones that the test's file names."""
+        words = set(re.findall(r"[\w-]+", self.texts[test.path]))
+        return self.closed + [p for p in self.held if p.rsplit("/", 1)[-1].split(".")[0] in words]
 
     def packages(self):
         """The first name of each Python module of this repository."""
@@ -222,7 +231,7 @@ def audit(source, command, junit, rule_ids, kept, cache, ask=None):
     if not junit:
         raise CannotJudge("name the JUnit reports that the test command writes with --junit")
     report = Report()
-    key = json.dumps([tool_digest(), command, junit, source.globs, {p: digest(t) for p, t in source.texts.items()}])
+    key = json.dumps([tool_digest(), command, junit, source.globs, source.proving, {p: digest(t) for p, t in source.texts.items()}])
     try:
         ran, broken = cache.get(key, lambda: run_tests(source, command, junit)), None
     except CannotJudge as error:
@@ -277,7 +286,7 @@ def _judge_test(report, source, test, ran, answer, rule_ids, blocks, own):
     (results, broken), (found, unread) = ran, answer
     seen = [(rule, f"It {what}", None) for rule, what in existing_unit(test.path, unit, blocks, own)]
     seen += [(f["rule"], f"{f['reason'].strip()} Line: `{' '.join(f['quote'].split())}`.", f["fix"]) for f in found if f["test"] == test.name]
-    shown, why = judge_run(test.id, results, source.closed) if results else (None, broken)
+    shown, why = judge_run(test.id, results, source.unbroken(test)) if results else (None, broken)
     seen += [(*shown, None)] if shown else []
     # One finding for each rule. The last one says most: what the runs showed, then the model, then the patterns.
     for rule, reason, fix in {s[0]: s for s in seen}.values():
@@ -321,21 +330,28 @@ def rules_of(root):
     return {i for p in sorted(folder.glob("**/*.md")) for i in RULE_ID.findall(p.read_text())}
 
 
+def proving(config, tracked):
+    """The files that the mutation command runs and the test command does not."""
+    return set(command_files({"mutation_command": config.get("mutation_command", "")}, tracked)) - set(
+        command_files({"test_command": config["test_command"]}, tracked))
+
+
 def settings_for(args, root):
-    """(test command, reports, judge globs), from the command line or the repository's config."""
+    """(test command, reports, judge globs, proving files), from the command line or the repository's config."""
     config = json.loads(read(root, CONFIG) or "{}")
     command = args.test or config.get("test_command")
     if not command:
         raise CannotJudge("name the command that runs every test with --test")
     tracked = {p for p in git(root, "ls-files", "-z").split("\0") if p}
-    judge = [*(args.judge or config.get("judge_globs", [])), *command_files({**config, "test_command": command}, tracked)]
-    return command, args.junit or config.get("junit", []), judge
+    config = {**config, "test_command": command, "mutation_command": getattr(args, "mutation", None) or config.get("mutation_command", "")}
+    judge = [*(args.judge or config.get("judge_globs", [])), *command_files(config, tracked)]
+    return command, args.junit or config.get("junit", []), judge, sorted(proving(config, tracked))
 
 
 def judge(args, root, state, kept, ask=None):
     """The audit for a command line. Whatever stops it as a whole is a reason to refuse, never a pass."""
-    command, junit, globs = settings_for(args, root)
-    return audit(Source(root, globs), command, junit, rules_of(root), kept, Cache(Path(state, "audit")), ask)
+    command, junit, globs, after = settings_for(args, root)
+    return audit(Source(root, globs, proving=after), command, junit, rules_of(root), kept, Cache(Path(state, "audit")), ask)
 
 
 def main(args, state, kept):
@@ -443,8 +459,8 @@ def rewrites(root, base, argv=breaks.plain):
 
 def _compare(root, repo, path, argv):
     was, config = repo.opened[path], repo.config
-    due = {text for text, fix in was.tests if fix != "delete"}
-    old, new = (Source(root, repo.judge_globs, {path: text}) for text in (was.text, repo.now(path)))
+    due, proves = {text for text, fix in was.tests if fix != "delete"}, proving(config, repo.tracked(repo.base))
+    old, new = (Source(root, repo.judge_globs, {path: text}, proves) for text in (was.text, repo.now(path)))
     standing, current = ({u.text for i, u in s.units.items() if s.tests[i].path == path} for s in (old, new))
     before = [i for i, u in old.units.items() if old.tests[i].path == path and u.text in due - current]
     after = [i for i, u in new.units.items() if new.tests[i].path == path and u.text not in standing]
