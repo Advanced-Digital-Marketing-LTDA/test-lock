@@ -128,14 +128,14 @@ tag worktree""".split())
 # Options, in any shortened form, and variables that hand these programs another one to start.
 _HANDS = re.compile(r"--(?:u(?:p(?:l[\w-]*)?)?|rece[\w-]*|e|ex[\w-]*|conf[\w-]*|use-askpass)(?:=|$)")
 _HANDS_SHORT = {"rebase": re.compile(r"-\w*x"), "clone": re.compile(r"-\w*[uc]")}
-_HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|DIFF)=")
+_HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|DIFF|CONFIG_\w+)=")
 
 
 def _only_talks(words):
     """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
     start = opening(words)
     program, args = os.path.basename(words[start]) if words[start:] else "", words[start + 1:]
-    if any("$(" in w or "`" in w or _HANDS.match(w) for w in args):
+    if any("$(" in w or "`" in w for w in words) or any(_HANDS.match(w) for w in args):
         return False
     if any(_HELPER.match(w) and TEST_WORD.search(w) for w in words[:start]):
         return False
