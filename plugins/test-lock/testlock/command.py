@@ -23,8 +23,8 @@ SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
 # Words that can stand before a command in the same shell.
 OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
 TEST_WORD = re.compile(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b")
-# A folder in a path or an address, with its slash.
-_FOLDER = re.compile(r"""([^\s/'"=]+)/""")
+# A folder in a path or an address, with its slash. It is looked for only where a name starts, so a long word costs one look.
+_FOLDER = re.compile(r"""(?<![^\s/'"=])([^\s/'"=]+)/""")
 
 
 # What the shell sets apart as it reads: quoted text, comments and here-documents, whichever starts first.
