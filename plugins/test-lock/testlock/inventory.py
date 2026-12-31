@@ -6,7 +6,7 @@ import ast
 import os
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from xml.etree import ElementTree
 
 from .change import ASSERTS
@@ -56,7 +56,8 @@ class Listing:
         name, key, count = test.name, test.key, 1
         while test.id in self.found:
             count += 1
-            test = Test(test.path, f"{name} ({count})", f"{key} ({count})", test.place, at=test.at)
+            # In JavaScript both run, under one title. Neither can be told apart in the report.
+            test = replace(test, name=f"{name} ({count})", key=key if language(test.path) == "js" else f"{key} ({count})")
         self.found[test.id] = test
 
 

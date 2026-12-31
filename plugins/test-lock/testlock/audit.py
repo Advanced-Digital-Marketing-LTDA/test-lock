@@ -204,9 +204,16 @@ def run_tests(source, command, junit):
         copy.close()
 
 
+def unclear(test, problems):
+    """True when the report has a row that could belong to this test or to another."""
+    return any(p["kind"] == "ambiguous test" and re.search(rf"(?:: | or ){re.escape(test)}(?: or |$)", p["id"]) for p in problems)
+
+
 def judge_run(test, ran, closed):
     """((rule, why) or None, why it cannot be judged or None) for one test, by what its runs showed."""
     status = ran["statuses"].get(test)
+    if unclear(test, ran["problems"]):
+        return None, "the test report does not tell it apart from another test"
     if status is None:
         return (14, "The test command never runs it."), None
     if status == "skipped":
@@ -231,7 +238,7 @@ def audit(source, command, junit, rule_ids, kept, cache, ask=None):
     if not junit:
         raise CannotJudge("name the JUnit reports that the test command writes with --junit")
     report = Report()
-    key = json.dumps([tool_digest(), command, junit, source.globs, source.proving, {p: digest(t) for p, t in source.texts.items()}])
+    key = json.dumps([tool_digest(), command, junit, source.globs, source.proving, breaks.contents(source.root)], sort_keys=True)
     try:
         ran, broken = cache.get(key, lambda: run_tests(source, command, junit)), None
     except CannotJudge as error:
