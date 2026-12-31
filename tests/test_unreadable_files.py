@@ -32,7 +32,7 @@ def without_root(path):
 def test_every_file_counts_that_may_be_read(name, held, more, mode, other):
     # rule: R-audit-1
     with tempfile.TemporaryDirectory() as box:
-        os.chmod(box, 0o755)
+        os.chmod(box, 0o700)
         root, outside = os.path.join(box, "repo"), os.path.join(box, "outside")
         git(box, "init", "-q", root)
         put(outside, "other.txt", "")
