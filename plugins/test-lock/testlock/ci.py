@@ -9,6 +9,8 @@ import sys
 import tempfile
 
 from . import evidence
+from .audit import rewrites
+from .catalog import report
 from .code import kind_of
 from .paths import CHECK_SCRIPT, category
 from .repo import CONFIG, checked_ref, command_files, git, read, show
@@ -81,6 +83,13 @@ def export(root, ref, tree, index, paths=()):
         subprocess.run(["git", "-C", root, *command], env=env, check=True)
 
 
+def offline_argv(command, seconds):
+    """How a run on broken code starts: boxed like every other, and stopped from inside, where root is not needed."""
+    if seconds is not None:
+        command = shlex.join(["timeout", "--kill-after=5", str(int(seconds)), "sh", "-c", command])
+    return boxed(command, os.getuid(), os.getgid(), os.environ["HOME"], offline=True)
+
+
 def run(job, root, base, folder=None):
     """Exit code of one job. Commands come from the base branch's config, never from the change.
 
@@ -112,6 +121,9 @@ def run(job, root, base, folder=None):
         if code:
             print(f"test-lock: {config[name]} failed.", file=sys.stderr)
             break
+    if job == "mutation" and not code and (found := rewrites(root, base, offline_argv)):
+        print(output := report(found), file=sys.stderr)
+        code = 1
     if folder:
         # A failed setup never reached the tests, so nothing has taken the versions yet.
         taken = taken or {**evidence.environment(root, config), "committed": agreed}

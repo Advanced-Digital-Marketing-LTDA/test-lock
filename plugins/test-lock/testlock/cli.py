@@ -1,11 +1,11 @@
-"""Commands: hook <event>, check, ci <job>, cases, proof, summary, watch, pre-push, guard, install."""
+"""Commands: hook <event>, check, ci <job>, cases, proof, summary, watch, pre-push, guard, audit, install."""
 import argparse
 import json
 import os
 import sys
 import tempfile
 
-from . import ci, evidence, guard, hooks, install, proof, watch
+from . import audit, ci, evidence, guard, hooks, install, proof, watch
 from .catalog import report
 from .repo import CONFIG, Repo, git
 
@@ -52,6 +52,14 @@ def main(argv=None):
     commands.add_parser("pre-push")
     commands.add_parser("guard")
     install.arguments(commands.add_parser("install"))
+    auditing = commands.add_parser("audit")
+    auditing.add_argument("repo", nargs="?", default=".")
+    auditing.add_argument("--test", help="command that runs every test, when the repository has no config")
+    auditing.add_argument("--junit", action="append", default=[], help="glob of the JUnit reports the test command writes")
+    auditing.add_argument("--judge", action="append", default=[], help="glob of another file that decides what passes")
+    either = auditing.add_mutually_exclusive_group()
+    either.add_argument("--open", action="store_true", help="list the bad tests in a pull request that unlocks them")
+    either.add_argument("--relock", action="store_true", help="lock the files again whose listed tests are all fixed")
     args = parser.parse_args(argv)
 
     if args.command == "hook":
@@ -73,7 +81,9 @@ def main(argv=None):
             print(f"  {problem['kind']}: {problem['id']}", file=sys.stderr)
         return 0 if summary["verdict"] in ("PASS", "N/A") else 1
     if args.command == "install":
-        return install.run(args)
+        return install.run(args, hooks.state_dir(), hooks.load("kept"))
+    if args.command == "audit":
+        return audit.main(args, hooks.state_dir(), hooks.load("kept"))
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
         folder = within(args.evidence, scratch()) if args.evidence else None

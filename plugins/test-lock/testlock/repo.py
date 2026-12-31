@@ -7,12 +7,17 @@ import subprocess
 from fnmatch import fnmatch
 from functools import cached_property
 
-from .change import Change, check, product_blocks
+from .catalog import Violation
+from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks
 from .command import segments
-from .code import kind_of, language
+from .code import kind_of, language, units
 from .paths import category
 
 CONFIG = ".test-lock/config.json"
+# The bad tests that the owner opened for fixing, and the deny rules that hold every other test.
+LIST, SETTINGS_FILE = ".test-lock/audit.json", ".claude/settings.json"
+# How the list names the code around the tests of a file.
+AROUND = "(around the tests)"
 RULE_ID = re.compile(r"^\s*[-*]\s*(R-[\w.-]+)\s*:", re.M)
 INSTALLED = ("lock", "judge", "rules")
 
@@ -133,6 +138,35 @@ def _scripts(named, tracked):
             if any(not f.endswith(SETTINGS) for f in matched):
                 return found
     return found | held
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def opened_in(listed, text_of):
+    """{path: Opened} for the listed tests that still stand as they were listed. A test that was fixed is locked again."""
+    found = {}
+    for path in sorted({entry["path"] for entry in listed}):
+        text = text_of(path)
+        if text is None:
+            continue
+        fixes = {e["digest"]: (e["fix"], bool(IN_COMMENTS & set(e["rules"]))) for e in listed if e["path"] == path}
+        tests = tuple((u.text, *fixes[digest(u.text)]) for u in units(path, text) if digest(u.text) in fixes)
+        around = digest(frame(path, text)) in fixes
+        if tests or around:
+            found[path] = Opened(text, tests, around)
+    return found
+
+
+def lock_paths(settings, paths):
+    """The settings with a deny rule and a sandbox rule for each path."""
+    data = json.loads(json.dumps(settings))
+    permissions = data.setdefault("permissions", {})
+    permissions["deny"] = sorted(set(permissions.get("deny", [])) | {f"Edit(/{p})" for p in paths})
+    files = data.setdefault("sandbox", {}).setdefault("filesystem", {})
+    files["denyWrite"] = sorted(set(files.get("denyWrite", [])) | {f"./{p}" for p in paths})
+    return json.dumps(data, indent=2) + "\n"
 
 
 def show(root, ref, path):
@@ -269,12 +303,40 @@ class Repo:
         sources = {p: self.now(p) for p in paths}
         return product_blocks({p: t for p, t in sources.items() if t and self.category(p, t) == "source"})
 
+    @cached_property
+    def opened(self):
+        """The test files the owner opened, by the list on the base branch."""
+        listed = json.loads(show(self.root, self.base, LIST) or '{"tests": []}')["tests"]
+        return opened_in(listed, lambda path: show(self.root, self.base, path))
+
+    def fixed(self):
+        """The opened files whose last listed test this change fixes, except those it deletes."""
+        done = []
+        for path, was in self.opened.items():
+            now = self.now(path)
+            if now is None:
+                continue
+            if not was.standing(path, now) and not (was.around and frame(path, now) == frame(path, was.text)):
+                done.append(path)
+        return done
+
+    def relocked(self):
+        """The settings file as this change has to leave it."""
+        return lock_paths(json.loads(show(self.root, self.base, SETTINGS_FILE) or "{}"), self.fixed())
+
     def violations(self, overrides=None, pinned=None, approved=(), tests_only=False):
         changes = self.changes(overrides, pinned)
         if self.installing:
             changes = [c for c in changes if self.category(c.path) not in INSTALLED]
-        return check(changes, rule_ids=self.rule_ids(), judge_globs=self.judge_globs, blocks=self.blocks(changes),
-                     own_packages=self.own_packages(), approved=approved, tests_only=tests_only)
+        found = []
+        if self.opened and self.fixed():
+            again = self.relocked()
+            changes = [c for c in changes if c.path != SETTINGS_FILE or c.new != again]
+            # Work in progress may still change the file, so only a finished change has to lock it again.
+            if self.head and self.now(SETTINGS_FILE) != again:
+                found.append(Violation(26, SETTINGS_FILE, "the last listed test of a file is fixed, so run `audit --relock`."))
+        return found + check(changes, rule_ids=self.rule_ids(), judge_globs=self.judge_globs, blocks=self.blocks(changes),
+                             own_packages=self.own_packages(), approved=approved, tests_only=tests_only, opened=self.opened)
 
     def fingerprint(self):
         digest = hashlib.sha256()

@@ -5,7 +5,7 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass
 
-from .borrowed import added_findings
+from .borrowed import added_findings, comments
 from .catalog import Violation
 from .code import is_code, kind_of, language, mask, split, test_headers, units
 
@@ -144,8 +144,13 @@ def _new_unit(path, unit, rule_ids):
     return found
 
 
+# Two files that load the same things copy no logic.
+_LOADS = re.compile(r"(?:import|from|use|extern|package|#include)\b|(?:export|pub)\s+(?:\*|\{|use\b)|.*\brequire\s*\(|"
+                    r"[\w$]+(?:\s+as\s+[\w$]+)?,$")
+
+
 def _windows(masked, size=4):
-    lines = [x for x in _lines(masked) if len(x) > 8]
+    lines = [x for x in _lines(masked) if len(x) > 8 and not _LOADS.match(x)]
     return {tuple(lines[i:i + size]) for i in range(len(lines) - size + 1)}
 
 
@@ -164,7 +169,102 @@ def _mocks(path, added, own_packages, where):
     return []
 
 
-def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages=()):
+# A stored copy of the output, which the test compares with instead of a rule.
+SNAPSHOT = re.compile(r"\btoMatch(?:Inline)?Snapshot\b|\btoMatchFileSnapshot\b|\btoHaveScreenshot\b|==\s*snapshot\b|"
+                      r"\bassert_(?:\w+_)?snapshot!|\bcupaloy\.|\bsnaps\.Match")
+
+
+def frame(path, text):
+    """What a file holds around its tests, as lines. Their indentation counts, as it is code in Python."""
+    kept, at = [], 0
+    for unit in sorted(units(path, text), key=lambda u: u.start):
+        if unit.start >= at:
+            kept.append(text[at:unit.start])
+            at = unit.end
+    return "\n".join(line.rstrip() for line in "\n".join([*kept, text[at:]]).split("\n") if line.strip())
+
+
+def existing(path, text, blocks=frozenset(), own_packages=()):
+    """(rule, what) that patterns find in test code as it stands: one test, or what is around the tests of a file."""
+    lang = language(path)
+    found = [(v.rule, v.detail.removeprefix("new code ")) for v in _new_test_text(path, mask(text, lang))]
+    found += added_findings(path, lang, "", text, product=False)
+    if SNAPSHOT.search(mask(text, lang)):
+        found.append((5, "compares with a stored copy of the output."))
+    if blocks & _windows(mask(text, lang)):
+        found.append((17, "repeats a block of the product code."))
+    found += [(v.rule, v.detail) for v in _mocks(path, mask(text, lang, "words"), own_packages, path)]
+    return list(dict.fromkeys(found))
+
+
+def existing_unit(path, unit, blocks=frozenset(), own_packages=()):
+    """The same for one test, with what only holds for a whole test. Whether it checks anything is left to the breaks."""
+    return existing(path, unit.text, blocks, own_packages) + [
+        (v.rule, v.detail) for v in _new_unit(path, unit, ()) if v.rule in (7, 21)]
+
+
+def only_cites(old, new, lang, rule_ids):
+    """True when the new text is the old one with comments added that cite approved rules."""
+    waiting = old.split("\n")
+    for line, note in zip(new.split("\n"), comments(new, lang).split("\n")):
+        if waiting and line == waiting[0]:
+            waiting.pop(0)
+        elif not (note and note == line.strip() and re.fullmatch(r"(?:#|//)\s*rule:\s*(R-[\w.-]+)", note)
+                  and set(CITE.findall(note)) <= set(rule_ids)):
+            return False
+    return not waiting
+
+
+_CITATION = re.compile(r"(?:#|//)\s*rule:\s*R-[\w.-]+")
+# What these rules find can be a comment, so there a changed comment can be the fix.
+IN_COMMENTS = {27, 28}
+
+
+def substance(text, lang, remarks):
+    """The code of a test without its citations, and without its other comments unless `remarks` is true."""
+    kept = []
+    for line, code in zip(text.split("\n"), mask(text, lang, strings=False).split("\n")):
+        note = line[len(code.rstrip()):].strip()
+        kept.append(line if remarks and not _CITATION.fullmatch(note) else code)
+    return "\n".join(line.rstrip() for line in kept if line.strip())
+
+
+@dataclass(frozen=True)
+class Opened:
+    """A locked test file that the owner opened for fixing. `text` is the file on the base branch, `tests` the
+    (text, fix, remarks) of each listed test and `around` whether what is outside the tests may change too. `remarks`
+    is true when what is wrong with the test can be in its comments."""
+    text: str
+    tests: tuple
+    around: bool
+
+    def standing(self, path, new):
+        """The listed tests whose code is still in this version of the file, whatever their comments say now."""
+        lang, now = language(path), [u.text for u in units(path, new)]
+        return {text for text, _, remarks in self.tests
+                if substance(text, lang, remarks) in {substance(t, lang, remarks) for t in now}}
+
+    def remarked(self, path, new):
+        """True when a listed test only got other comments."""
+        return bool(self.standing(path, new) - {u.text for u in units(path, new)})
+
+    def lost(self, path, new):
+        """What a new version of the file breaks: (the rule, why)."""
+        listed = Counter(text for text, _, _ in self.tests)
+        before, after = (Counter(u.text for u in units(path, t)) for t in (self.text, new))
+        if before - listed - after:
+            return 12, "a test that is not on the list was changed or removed."
+        if not self.around and new is not None and frame(path, self.text) != frame(path, new):
+            return 3, "the code around the listed tests was changed."
+        gone = listed - after
+        if self.remarked(path, new):
+            return 12, "only the comments of a listed test were changed, and the list asks for a fix."
+        if any(gone[text] and fix != "delete" for text, fix, _ in self.tests) and not after - before:
+            return 12, "a listed test was removed, and the list asks for a rewrite."
+        return None
+
+
+def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages=(), opened=None):
     path, old, new = change.path, change.old, change.new
     if old == new:
         return []
@@ -187,8 +287,19 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
     if _test_config(path, old or ("{}" if path.endswith("package.json") else "")) != _test_config(path, new):
         return [Violation(14, path, "the test settings in this file changed.")]
 
+    if old is not None and new is not None and only_cites(old, new, lang, rule_ids) and not (opened and opened.remarked(path, new)):
+        return []
     found = []
-    if kind == "test":
+    if opened:
+        # Judged against the base branch, however often the listed tests were rewritten since.
+        old = opened.text
+        if lost := opened.lost(path, new):
+            return [Violation(lost[0], path, lost[1])]
+        if new is None:
+            return []
+        old_product, old_tests = split(path, old) if kind == "source" else ("", old)
+        new_product, new_tests = split(path, new) if kind == "source" else ("", new)
+    elif kind == "test":
         if old is not None:
             return [Violation(_why(old, new, lang), path, "an existing test file is read-only; new tests go in new files.")]
         old_tests, new_tests, new_product = "", new, ""
@@ -264,14 +375,15 @@ def _moved(changes, judge_globs):
     return moved
 
 
-def check(changes, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages=(), approved=(), tests_only=False):
-    """All violations in a change set. `rule_ids` come from the base branch only."""
+def check(changes, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages=(), approved=(), tests_only=False,
+          opened=None):
+    """All violations in a change set. `rule_ids` and `opened`, {path: Opened}, come from the base branch only."""
     renamed = _moved(changes, judge_globs)
     found = []
     for c in changes:
         if c.path in approved or c.path in renamed:
             continue
-        found += check_file(c, rule_ids, judge_globs, blocks, own_packages)
+        found += check_file(c, rule_ids, judge_globs, blocks, own_packages, (opened or {}).get(c.path))
 
     tests = [c for c in changes if _touches_tests(c, judge_globs)]
     product = [c.path for c in changes if _touches_product(c, judge_globs)]
