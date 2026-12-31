@@ -400,7 +400,8 @@ def stop(event, state):
                                    f"the full run `{repo.config['test_command']}` has not passed on this code."))
     # A message that names test-lock and each refused file is a report or a request for approval: let it end.
     if "test-lock" in message.lower():
-        found = [v for v in found if v.rule == 15 or v.where.split(" :: ")[0] not in message]
+        found = [v for v in found if v.rule == 15
+                 or not all(path in message for path in v.where.split(" :: ")[0].split(", "))]
     refused = state.get("refused", [])
     if refused and "test-lock" not in message.lower():
         found.append(Violation(25, "final report", "say what test-lock refused: " + " | ".join(sorted(set(refused)))[:1500]))

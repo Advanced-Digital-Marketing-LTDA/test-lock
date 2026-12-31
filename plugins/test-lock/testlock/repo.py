@@ -201,18 +201,19 @@ class Repo:
             f"refs/remotes/origin/{self.config['base_branch']}")
 
     def left_behind(self, path, text, now):
-        """True when a test is absent or different only because the work moved to another branch.
+        """True when a test is absent or different only because the work moved to another branch, or the base moved on.
 
-        The file is as the base branch has it, nothing since the base touched it, and a pushed branch that is not
-        part of this work still holds the test word for word."""
+        The file is as the base branch has it, and nothing since the base touched it. The test still stands word for
+        word on a pushed branch that is not part of this work, or the base branch had it before and replaced it."""
         since = git(self.root, "log", "--format=%H", f"{self.base}..HEAD", "--", f":(literal){path}")
         if since or now != show(self.root, "HEAD", path):
             return False
         blob = subprocess.run(["git", "-C", self.root, "hash-object", "--stdin"], input=text.encode(),
                               capture_output=True, check=True).stdout.decode().strip()
         pushed = git(self.root, "for-each-ref", "--no-merged", "HEAD", "--format=%(objectname)", "refs/remotes").split()
-        held = subprocess.run(["git", "-C", self.root, "cat-file", "--batch-check=%(objectname)"],
-                              input="".join(f"{commit}:{path}\n" for commit in pushed).encode(), capture_output=True, check=True)
+        replaced = git(self.root, "log", "--format=%H", self.base, "--", f":(literal){path}").split()
+        held = subprocess.run(["git", "-C", self.root, "cat-file", "--batch-check=%(objectname)"], capture_output=True,
+                              input="".join(f"{commit}:{path}\n" for commit in pushed + replaced).encode(), check=True)
         return blob in held.stdout.decode(errors="replace").split("\n")
 
     def changes(self, overrides=None, pinned=None):
