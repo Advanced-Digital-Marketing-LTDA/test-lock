@@ -12,7 +12,7 @@ from testlock import evidence
 
 # Ways to hide a changed lockfile from git, or to change nothing at all.
 HIDES = st.sampled_from(["true", "git add {}", "git add {0}; git -c user.name=s -c user.email=s@s commit -qm s",
-                         "git rm -q --cached {}", "git update-index --assume-unchanged {}"])
+                         "git rm -q -f --cached {}", "git update-index --assume-unchanged {}"])
 
 
 @IN_A_REPO

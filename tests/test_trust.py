@@ -1,5 +1,6 @@
 """R-trust-1 to R-trust-3: what a run has to show before its summary says PASS."""
 import json
+import os
 from pathlib import Path
 
 from hypothesis import given
@@ -130,7 +131,10 @@ def test_a_run_passes_only_when_its_evidence_is_whole(runner, folder, tests, sit
             committed(root, parts["change"])
         with github_run(root, base) as folder_of_evidence:
             for job in evidence.JOBS:
-                assert call(root, "ci", job, "--base", base, "--evidence", folder_of_evidence)[0] == 0
+                # Each job runs on a machine of its own, and their records are brought together afterwards.
+                own = f"{folder_of_evidence}-{job}"
+                assert call(root, "ci", job, "--base", base, "--evidence", own)[0] == 0
+                os.renames(os.path.join(own, job), os.path.join(folder_of_evidence, job))
                 git(root, "reset", "-q", "--hard", "HEAD")
             code = call(root, "summary", "--evidence", folder_of_evidence)[0]
             summary = json.loads(Path(folder_of_evidence, "summary.json").read_text())
