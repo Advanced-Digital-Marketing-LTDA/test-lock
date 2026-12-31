@@ -242,17 +242,48 @@ def left_out(root):
     return names_out
 
 
-def contents(root):
-    """{path: digest} of everything that a copy holds, tracked by git or not."""
-    names_out, found = left_out(root), {}
-    for folder, folders, files in os.walk(root):
+def _held(top, names_out, walked):
+    """Every path of a file or folder that a copy holds. A folder in `walked` is done already."""
+    if not os.path.isdir(top):
+        yield top
+    for folder, folders, files in os.walk(top):
+        if folder in walked:
+            folders.clear()
+            continue
+        walked.add(folder)
         out = names_out(folder, folders + files)
         links = [f for f in folders if os.path.islink(os.path.join(folder, f))]
         folders[:] = [f for f in folders if f not in out]
-        for path in (os.path.join(folder, n) for n in [*files, *links] if n not in out):
+        yield folder
+        yield from (os.path.join(folder, n) for n in [*files, *links] if n not in out)
+
+
+def _digest(path, mode):
+    """A digest of a link's target text or of a file's text. A file that the audit may not read is one its tests cannot
+    read either."""
+    if stat.S_ISLNK(mode):
+        held = os.readlink(path).encode()
+    elif stat.S_ISREG(mode):
+        try:
+            held = Path(path).read_bytes()
+        except PermissionError:
+            return "not readable"
+    else:
+        held = b""
+    return hashlib.sha256(held).hexdigest()
+
+
+def contents(root):
+    """{path: digest} of everything that a copy holds, tracked by git or not, and of what its links lead to outside it."""
+    names_out, found, walked, ahead = left_out(root), {}, set(), [root]
+    inside = os.path.join(os.path.realpath(root), "")
+    while ahead:
+        for path in _held(ahead.pop(), names_out, walked):
             mode = os.lstat(path).st_mode
-            held = os.readlink(path).encode() if stat.S_ISLNK(mode) else Path(path).read_bytes() if stat.S_ISREG(mode) else b""
-            found[os.path.relpath(path, root)] = f"{mode} {hashlib.sha256(held).hexdigest()}"
+            found[os.path.relpath(path, root)] = f"{mode} {_digest(path, mode)}"
+            target = os.path.realpath(path)
+            if stat.S_ISLNK(mode) and os.path.exists(target) and not f"{target}{os.sep}".startswith(inside):
+                ahead.append(target)
     return found
 
 
