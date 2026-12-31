@@ -43,7 +43,7 @@ def prompt(path, text, names, product):
         "A good test checks one behavior over many generated inputs, by a rule that must always hold or by how the result "
         "has to move when an input changes. It fails when that behavior is broken.\n\n"
         f"Report a test only when it clearly does one of these:\n{questions}\n\n"
-        "For each finding give the test's name exactly as listed, the number, one line quoted word for word from that test "
+        "For each finding give the test's name exactly as listed, the number, one whole line quoted word for word from that test "
         "(for 23, from the product code), a reason of one or two plain sentences, and the fix: rewrite, merge (into one test "
         "with others here) or delete (when no behavior is left to check). List in `judged` every test you were given, "
         f"in the same words, also those without a finding.\n\nTests to judge:\n{json.dumps(names, indent=1)}\n\n"
@@ -75,7 +75,7 @@ def checked(answer, units, product):
             raise CannotJudge(f"the model review named a test that is not there: {finding['test']}")
         places = product.values() if finding["rule"] == 23 else [units[finding["test"]]]
         quote = _flat(finding["quote"])
-        if not re.search(r"\w", quote) or not any(quote in _flat(place) for place in places):
+        if not re.search(r"\w", quote) or not any(quote == _flat(line) for place in places for line in place.split("\n")):
             raise CannotJudge(f"the model review quoted a line that is not in {finding['test']}")
     return answer["findings"]
 

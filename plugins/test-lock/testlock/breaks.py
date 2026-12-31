@@ -1,9 +1,12 @@
 """Breaks made in product code, to see which tests notice. Python, JavaScript, TypeScript, Go and Rust."""
 import ast
+import contextlib
+import hashlib
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -227,6 +230,32 @@ ROUNDS = 12
 OTHER_CHECKOUTS = (".git", ".claude/worktrees")
 
 
+def left_out(root):
+    """Which names of a folder stay out of a copy: other checkouts, and a submodule's link to the original's history."""
+    entries = [e.split("\t", 1) for e in git(root, "ls-files", "-s", "-z").split("\0") if e]
+    submodules = tuple(f"{path}{os.sep}" for mode, path in entries if mode.startswith("160000"))
+
+    def names_out(folder, names):
+        inside = {n: os.path.relpath(os.path.join(folder, n), root) for n in names}
+        return {n for n, path in inside.items() if path in OTHER_CHECKOUTS or n == ".git" and path.startswith(submodules)}
+
+    return names_out
+
+
+def contents(root):
+    """{path: digest} of everything that a copy holds, tracked by git or not."""
+    names_out, found = left_out(root), {}
+    for folder, folders, files in os.walk(root):
+        out = names_out(folder, folders + files)
+        links = [f for f in folders if os.path.islink(os.path.join(folder, f))]
+        folders[:] = [f for f in folders if f not in out]
+        for path in (os.path.join(folder, n) for n in [*files, *links] if n not in out):
+            mode = os.lstat(path).st_mode
+            held = os.readlink(path).encode() if stat.S_ISLNK(mode) else Path(path).read_bytes() if stat.S_ISREG(mode) else b""
+            found[os.path.relpath(path, root)] = f"{mode} {hashlib.sha256(held).hexdigest()}"
+    return found
+
+
 def plain(command, seconds):
     return ["sh", "-c", command]
 
@@ -245,16 +274,11 @@ class Copy:
         # Without a remote, nothing a test pushes can reach the original.
         git(self.root, "remote", "remove", "origin")
         entries = [e.split("\t", 1) for e in git(self.root, "ls-files", "-s", "-z").split("\0") if e]
-        # A submodule is a folder here. Its files are copied, but not its link to the history of the original.
-        submodules = tuple(f"{path}{os.sep}" for mode, path in entries if mode.startswith("160000"))
+        # A submodule is a folder here.
         for path in (p for mode, p in entries if not mode.startswith("160000")):
             os.remove(os.path.join(self.root, path))
 
-        def left_out(folder, names):
-            inside = {n: os.path.relpath(os.path.join(folder, n), root) for n in names}
-            return {n for n, path in inside.items() if path in OTHER_CHECKOUTS or n == ".git" and path.startswith(submodules)}
-
-        shutil.copytree(root, self.root, symlinks=True, dirs_exist_ok=True, ignore=left_out)
+        shutil.copytree(root, self.root, symlinks=True, dirs_exist_ok=True, ignore=left_out(root))
         for path, text in (overlay or {}).items():
             self.put(path, text)
 
@@ -306,11 +330,11 @@ class Copy:
             # Its own process group, so that nothing it started outlives it.
             with subprocess.Popen(self.argv(self.command, limit), cwd=self.root, env=env, stdin=subprocess.DEVNULL,
                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True) as process:
-                try:
-                    code = process.wait(limit)
-                except subprocess.TimeoutExpired:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(limit)
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-                    code = process.wait()
+                code = process.wait()
             log.seek(0)
             return code, log.read()[-4000:]
 
