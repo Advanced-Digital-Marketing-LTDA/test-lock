@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from xml.etree import ElementTree
 
 from .change import ASSERTS
-from .code import closing, is_code, language, mask
-from .paths import category
+from .code import closing, is_code, kind_of, language, mask
+from .paths import CHECK_SCRIPT, category
 
 MANIFESTS = ("go.mod", "Cargo.toml")
 # A file named as a test, in a language whose tests are not listed here.
@@ -82,13 +82,17 @@ def listing(files, judge_globs):
                     NAMED.search(name) or category(path) == "test" and re.search(ASSERTS, text)):
                 result.unread.append(path)
             continue
-        if lang != "rust" and category(path) != "test":
+        script = CHECK_SCRIPT.match(path) and kind_of(path, text, judge_globs) == "test"
+        if lang != "rust" and category(path) != "test" and not script:
             continue
         try:
             tests = list(readers[lang](path, text, files))
         except (Unreadable, SyntaxError):
             result.unread.append(path)
             continue
+        if script and not tests:
+            # It checks something, but no runner can report it by name.
+            result.unread.append(path)
         for test in tests:
             result.add(test)
     return result

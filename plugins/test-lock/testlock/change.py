@@ -7,8 +7,7 @@ from dataclasses import dataclass
 
 from .borrowed import added_findings
 from .catalog import Violation
-from .code import is_code, language, mask, split, test_headers, units
-from .paths import category
+from .code import is_code, kind_of, language, mask, split, test_headers, units
 
 
 @dataclass(frozen=True)
@@ -16,6 +15,10 @@ class Change:
     path: str
     old: str | None  # None: the file is new
     new: str | None  # None: the file is deleted
+
+    def kind(self, judge_globs=()):
+        """What the file was before the change, or what a new one is."""
+        return kind_of(self.path, self.new if self.old is None else self.old, judge_globs)
 
 
 SKIP = {
@@ -165,7 +168,7 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
     path, old, new = change.path, change.old, change.new
     if old == new:
         return []
-    kind = category(path, judge_globs)
+    kind = change.kind(judge_globs)
     lang = language(path)
     if kind == "lock":
         return [Violation(26, path, "this file is part of the lock.")]
@@ -222,14 +225,14 @@ def check_file(change, rule_ids=(), judge_globs=(), blocks=frozenset(), own_pack
 
 
 def _touches_tests(change, judge_globs):
-    kind = category(change.path, judge_globs)
+    kind = change.kind(judge_globs)
     if kind == "test":
         return change.old != change.new
     return kind == "source" and split(change.path, change.old)[1] != split(change.path, change.new)[1]
 
 
 def _touches_product(change, judge_globs):
-    if category(change.path, judge_globs) != "source" or language(change.path) == "other":
+    if change.kind(judge_globs) != "source" or language(change.path) == "other":
         return False
     return split(change.path, change.old)[0].strip() != split(change.path, change.new)[0].strip()
 
@@ -238,7 +241,7 @@ def touches_code(change, judge_globs):
     """True when product code changed, in any language."""
     if language(change.path) != "other":
         return _touches_product(change, judge_globs)
-    return category(change.path, judge_globs) == "source" and (
+    return change.kind(judge_globs) == "source" and (
         is_code(change.path, change.old) or is_code(change.path, change.new))
 
 
@@ -250,7 +253,7 @@ def _shape(path):
 
 def _moved(changes, judge_globs):
     """Paths of tests renamed with the same content to a name the runner still collects."""
-    tests = [c for c in changes if category(c.path, judge_globs) == "test"]
+    tests = [c for c in changes if c.kind(judge_globs) == "test"]
     gone = [c for c in tests if c.new is None]
     moved = set()
     for new in (c for c in tests if c.old is None):
@@ -272,11 +275,11 @@ def check(changes, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages
 
     tests = [c for c in changes if _touches_tests(c, judge_globs)]
     product = [c.path for c in changes if _touches_product(c, judge_globs)]
-    rewrote = [c.path for c in tests if c.old is not None and category(c.path, judge_globs) == "test"]
+    rewrote = [c.path for c in tests if c.old is not None and c.kind(judge_globs) == "test"]
     if product and tests_only:
         found.append(Violation(22, ", ".join(product), "product code changed in a test-only job."))
     if product and rewrote:
         found.append(Violation(22, ", ".join(product), "product code and existing tests changed together."))
-    if tests and any(category(c.path, judge_globs) == "rules" for c in changes):
+    if tests and any(c.kind(judge_globs) == "rules" for c in changes):
         found.append(Violation(16, ".test-lock/rules", "rules and their tests are in one change."))
     return found

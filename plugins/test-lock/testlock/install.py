@@ -7,8 +7,9 @@ import shutil
 import sys
 from pathlib import Path
 
+from .code import kind_of
 from .guard import install_pre_push
-from .paths import category
+from .paths import CHECK_SCRIPT
 from .repo import command_files, git
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -133,7 +134,8 @@ def run(args):
     write(root, "AGENTS.md", section(read(root, "AGENTS.md"), (TEMPLATES / "agents.md").read_text()))
     tracked = git(str(root), "ls-files", "-z").split("\0")
     judge = tuple(args.judge) + command_files(json.loads(read(root, ".test-lock/config.json")), set(tracked))
-    frozen = [p for p in tracked if p and category(p, judge) in ("test", "snapshot", "judge")]
+    texts = {p: read(root, p) if CHECK_SCRIPT.match(p) else None for p in tracked if p}
+    frozen = [p for p, text in texts.items() if kind_of(p, text, judge) in ("test", "snapshot", "judge")]
     existing = json.loads(read(root, ".claude/settings.json") or "{}")
     write(root, ".claude/settings.json", json.dumps(settings(existing, frozen), indent=2) + "\n")
     owners = "".join(f"{p} @{args.owner}\n" for p in OWNED)

@@ -21,6 +21,9 @@ TEST_NAMES = re.compile(
     r".*(Test|Tests)\.(java|kt|cs|swift)|.*_spec\.rb)$"
 )
 
+# A script named after a test, in a scripts folder outside the product code. Its text says whether it checks anything.
+CHECK_SCRIPT = re.compile(r"^(?!(?:.*/)?src/)(?:.*/)?scripts/(?:.*/)?test-[^/]*$")
+
 
 def category(path, judge_globs=()):
     """One of: lock, rules, case, snapshot, judge, test, source."""

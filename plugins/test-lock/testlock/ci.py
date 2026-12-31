@@ -9,8 +9,9 @@ import sys
 import tempfile
 
 from . import evidence
-from .paths import category
-from .repo import CONFIG, checked_ref, command_files, git, show
+from .code import kind_of
+from .paths import CHECK_SCRIPT, category
+from .repo import CONFIG, checked_ref, command_files, git, read, show
 
 # What decides whether a change passes. Inline tests in product files are guarded by the change check instead.
 DECIDES = ("test", "case", "snapshot", "judge")
@@ -20,11 +21,13 @@ TAIL = 64 * 1024
 
 def restore(root, base, judge_globs, kinds):
     """Put the base branch's files of these kinds over the checked-out change."""
-    def deciding(*args):
-        return {p for p in git(root, *args).split("\0") if p and category(p, judge_globs) in kinds}
+    def named(*args):
+        return set(filter(None, git(root, *args).split("\0")))
 
-    old = deciding("ls-tree", "-r", "-z", "--name-only", checked_ref(base))
-    if brought := deciding("ls-files", "-z") - old:
+    kept = named("ls-tree", "-r", "-z", "--name-only", checked_ref(base))
+    old = {p for p in kept if kind_of(p, show(root, base, p) if CHECK_SCRIPT.match(p) else None, judge_globs) in kinds}
+    if brought := {p for p in named("ls-files", "-z") - kept
+                   if kind_of(p, read(root, p) if CHECK_SCRIPT.match(p) else None, judge_globs) in kinds}:
         git(root, "rm", "-q", "-f", "--", *sorted(brought))
     if old:
         git(root, "checkout", base, "--", *sorted(old))

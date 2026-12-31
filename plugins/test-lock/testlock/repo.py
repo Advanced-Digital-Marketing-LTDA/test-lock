@@ -9,7 +9,7 @@ from functools import cached_property
 
 from .change import Change, check, product_blocks
 from .command import segments
-from .code import language
+from .code import kind_of, language
 from .paths import category
 
 CONFIG = ".test-lock/config.json"
@@ -173,8 +173,9 @@ class Repo:
         """The config's globs, and every file of the base branch that its commands name."""
         return tuple(self.config.get("judge_globs", ())) + command_files(self.config, self.tracked(self.base))
 
-    def category(self, path):
-        return category(path, self.judge_globs)
+    def category(self, path, *texts):
+        """The file's kind, going by the first of these texts that is there."""
+        return kind_of(path, next((t for t in texts if t is not None), None), self.judge_globs)
 
     def tracked(self, ref):
         return set(filter(None, git(self.root, "ls-tree", "-r", "-z", "--name-only", ref).split("\0")))
@@ -189,19 +190,50 @@ class Repo:
     def now(self, path):
         return show(self.root, self.head, path) if self.head else read(self.root, path)
 
+    def reaches(self, old, new):
+        """True when one commit is in the history of the other."""
+        return subprocess.run(["git", "-C", self.root, "merge-base", "--is-ancestor", old, new],
+                              capture_output=True).returncode == 0
+
+    def follows_base(self):
+        """True when the checked-out branch tracks the base branch itself."""
+        return git(self.root, "rev-parse", "--symbolic-full-name", "@{upstream}").strip() == (
+            f"refs/remotes/origin/{self.config['base_branch']}")
+
+    def left_behind(self, path, text, now):
+        """True when a test is absent or different only because the work moved to another branch, or the base moved on.
+
+        The file is as the base branch has it, and nothing since the base touched it. The test still stands word for
+        word on a pushed branch that is not part of this work, or the base branch had it before and replaced it."""
+        since = git(self.root, "log", "--format=%H", f"{self.base}..HEAD", "--", f":(literal){path}")
+        if since or now != show(self.root, "HEAD", path):
+            return False
+        blob = subprocess.run(["git", "-C", self.root, "hash-object", "--stdin"], input=text.encode(),
+                              capture_output=True, check=True).stdout.decode().strip()
+        pushed = git(self.root, "for-each-ref", "--no-merged", "HEAD", "--format=%(objectname)", "refs/remotes").split()
+        replaced = git(self.root, "log", "--format=%H", self.base, "--", f":(literal){path}").split()
+        held = subprocess.run(["git", "-C", self.root, "cat-file", "--batch-check=%(objectname)"], capture_output=True,
+                              input="".join(f"{commit}:{path}\n" for commit in pushed + replaced).encode(), check=True)
+        return blob in held.stdout.decode(errors="replace").split("\n")
+
     def changes(self, overrides=None, pinned=None):
         """Changes since the base, plus edits to tests that were already pushed or have already failed."""
         overrides = overrides or {}
         current = lambda p: overrides[p] if p in overrides else self.now(p)
         paths = self.changed_paths(self.base) | set(overrides)
         found = [Change(p, show(self.root, self.base, p), current(p)) for p in sorted(paths)]
-        frozen = dict(pinned or {})
+        frozen = {p: old for p, old in (pinned or {}).items() if current(p) == old or not self.left_behind(p, old, current(p))}
         upstream = subprocess.run(["git", "-C", self.root, "rev-parse", "--verify", "-q", "@{upstream}"],
                                   capture_output=True)
-        if upstream.returncode == 0 and not self.head:
+        # What the base branch gained since is no loss here: its tests are compared at the commit this work starts from.
+        if upstream.returncode == 0 and not self.head and not self.follows_base():
+            behind = self.reaches("HEAD", "@{upstream}")
             for p in self.changed_paths("@{upstream}") | set(overrides):
                 old = show(self.root, "@{upstream}", p)
-                if old is None or self.category(p) not in ("test", "case"):
+                if old is None or self.category(p, old) not in ("test", "case"):
+                    continue
+                # A clone that is only behind has not lost what it has yet to fetch.
+                if behind and current(p) == show(self.root, "HEAD", p):
                     continue
                 # A file that matches the base again came from there, unless the base never had it.
                 base = show(self.root, self.base, p)
@@ -235,7 +267,7 @@ class Repo:
         paths = [p for p in self.tracked(self.base) | {c.path for c in changes}
                  if language(p) in wanted and self.category(p) == "source"]
         sources = {p: self.now(p) for p in paths}
-        return product_blocks({p: t for p, t in sources.items() if t})
+        return product_blocks({p: t for p, t in sources.items() if t and self.category(p, t) == "source"})
 
     def violations(self, overrides=None, pinned=None, approved=(), tests_only=False):
         changes = self.changes(overrides, pinned)

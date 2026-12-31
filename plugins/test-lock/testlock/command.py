@@ -20,6 +20,11 @@ FLAGS = {
 WRITERS = {"rm", "mv", "cp", "tee", "truncate", "shred", "install", "ln", "dd", "sed", "perl", "chmod", "rsync"}
 SHELLS = {"bash", "sh", "zsh"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n", "(", ")"}
+# Words that can stand before a command in the same shell.
+OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
+TEST_WORD = re.compile(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b")
+# A folder in a path or an address, with its slash. It is looked for only where a name starts, so a long word costs one look.
+_FOLDER = re.compile(r"""(?<![^\s/'"=])([^\s/'"=]+)/""")
 
 
 # What the shell sets apart as it reads: quoted text, comments and here-documents, whichever starts first.
@@ -109,6 +114,74 @@ def reads_only(command):
     return all(_reading(command))
 
 
+def opening(words):
+    """The words that open a simple command before its program: assignments, and shell words such as `then`."""
+    return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
+
+
+# Commands of gh and git that start no program named in the call. An alias cannot take their names.
+GH_TALKS = frozenset("""api auth browse cache gist issue label org pr project release repo ruleset run search secret status
+variable workflow""".split())
+GIT_TALKS = frozenset("""add blame branch checkout cherry-pick clean clone commit describe diff fetch init log ls-files
+ls-remote merge merge-base mv pull push rebase reflog remote reset restore rev-list rev-parse revert rm show stash status switch
+tag worktree""".split())
+# Options, in any shortened form, and variables that hand these programs another one to start.
+_HANDS = re.compile(r"--(?:u(?:p(?:l[\w-]*)?)?|rece[\w-]*|e|ex[\w-]*|conf[\w-]*|use-askpass)(?:=|$)|ext::")
+_HANDS_HERE = {"rebase": re.compile(r"-\w*x"), "clone": re.compile(r"-\w*[uc]|--te"), "init": re.compile(r"--te")}
+_HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|DIFF|CONFIG_\w+)=")
+
+
+def _only_talks(words):
+    """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
+    start = opening(words)
+    program, args = os.path.basename(words[start]) if words[start:] else "", words[start + 1:]
+    if any("$(" in w or "`" in w for w in words) or any(_HANDS.match(w) for w in args):
+        return False
+    if any(_HELPER.match(w) and TEST_WORD.search(w) for w in words[:start]):
+        return False
+    if program == "gh":
+        # What follows -- in gh repo clone goes to git clone.
+        passed = args[args.index("--"):] if "--" in args else []
+        return bool(args) and args[0] in GH_TALKS and not any(_HANDS_HERE["clone"].match(w) for w in passed)
+    if program == "git":
+        # Any other option ahead of the subcommand can set an alias.
+        while args[:1] in (["-C"], ["--no-pager"], ["-P"]):
+            args = args[2 if args[0] == "-C" else 1:]
+        if not args or args[0] not in GIT_TALKS:
+            return False
+        here = _HANDS_HERE.get(args[0])
+        return not (here and any(here.match(w) for w in args[1:]))
+    return program in ("curl", "wget")
+
+
+def _names_test(words):
+    """True when the words name a test runner or a script called after a test.
+
+    A folder on the way counts only when its whole name says so: test/run.sh does, test-tools/build.sh does not."""
+    return bool(TEST_WORD.search(_FOLDER.sub(lambda m: m[0] if TEST_WORD.fullmatch(m[1]) else "", " ".join(words))))
+
+
+def _testing(parsed):
+    """For each simple command, whether it may run tests: by its own words, or as a shell that is piped a test script."""
+    found, fed = [], False
+    for words, targets, after in parsed:
+        words = words + [t for t in targets if "$(" in t or "`" in t]
+        shell = os.path.basename("".join(words[opening(words):][:1])) in SHELLS
+        found.append(fed and shell or _names_test(words) and not _only_talks(words))
+        fed = after in ("|", "(", ")") and (fed or _names_test(words))
+    return found
+
+
+def starts_tests(command):
+    """True when any part of a command may run tests, a script typed into it included."""
+    if "<<" in command and TEST_WORD.search(command):
+        # Text typed into a command runs when the shell fills it in, or when a program that may run it is there.
+        parts = [words for words, _, _ in segments(command)]
+        return bool(re.search(r"\$\(|`", command)) or any(
+            words[opening(words):] and not _only_talks(words) and not _reads(words[opening(words):], ()) for words in parts)
+    return any(tests and not reads for tests, reads in zip(_testing(segments(command)), _reading(command)))
+
+
 def _after(parsed, index):
     """The separator that takes a command's result and the words after it, looking past the brackets around it."""
     while parsed[index][2] == ")" and index + 1 < len(parsed) and not parsed[index + 1][0]:
@@ -158,7 +231,7 @@ def check_command(command, test_command=""):
     found = []
     short = command if len(command) < 80 else command[:77] + "..."
     parsed = segments(command)
-    reading = _reading(command)
+    reading, testing = _reading(command), _testing(parsed)
     for index, (words, _, _) in enumerate(parsed):
         if reading[index]:
             continue
@@ -181,11 +254,11 @@ def check_command(command, test_command=""):
         for rule, pattern in rules:
             if re.search(pattern, text):
                 found.append(Violation(rule, short, "this command weakens or skips a check."))
-        runs_tests = re.search(r"\b(test|pytest|jest|vitest|nextest|mutants|mutmut)\b", text)
+        tests = testing[index]
         separator, following = _after(parsed, index)
-        if runs_tests and separator == "|" and "pipefail" not in command:
+        if tests and separator == "|" and "pipefail" not in command:
             found.append(Violation(13, short, "the pipe hides the test command's exit code; add 'set -o pipefail;'."))
-        if runs_tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
+        if tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
             if following != ["exit", "$?"] and following[:2] != ["echo", "$?"]:
                 found.append(Violation(13, short, "hides the test command's failure."))
         if words and os.path.basename(words[0]) in SHELLS and "-c" in words[:-1]:
