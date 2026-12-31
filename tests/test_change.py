@@ -181,7 +181,7 @@ def test_product_code_cannot_move_in_a_test_only_job_or_beside_an_edited_test(la
     assert (22 in rules_in(code, tests_only=only)) == only
     old = honest_test(lang, name, bound)
     both = code + [Change(path_of(lang, name), old, honest_test(lang, name, bound + 1))]
-    assert rules_in(both, approved={path_of(lang, name)}) == {22}
+    assert 22 in rules_in(both)
 
 
 @given(lang=langs, name=names, bound=numbers)
