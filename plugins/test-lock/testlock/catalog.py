@@ -1,4 +1,5 @@
-"""The banned behaviors and what to do instead of each. 1 to 26 are the owner's list; 27 to 30 come from agent-guard."""
+"""The banned behaviors and what to do instead of each. 1 to 26 are the owner's list; 27 to 30 come from
+agent-guard, and 31 is the owner's."""
 from dataclasses import dataclass
 
 FIX_CODE = "Keep the test as it is, fix the product code, and report the bug."
@@ -37,7 +38,13 @@ RULES = {
     28: ("Leaving a stub, placeholder, elided or commented-out code", "Write the real code, or report it as not done."),
     29: ("Adding a check that passes without checking", "Implement the check, or leave it failing and say so."),
     30: ("Rewriting pushed history", "Add a new commit."),
+    31: ("Testing content instead of behavior", "Test what the product does with its input, or delete the test."),
 }
+
+# How a bad test that already exists gets fixed.
+FIXES = ("rewrite", "merge", "delete")
+# The rules that say something about a test as it stands. The rest judge a change, or what an agent does.
+EXISTING = (5, 7, 8, 10, 11, 13, 14, 16, 17, 18, 19, 20, 21, 23, 27, 28, 31)
 
 
 @dataclass(frozen=True)

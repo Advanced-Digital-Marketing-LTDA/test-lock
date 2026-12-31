@@ -42,7 +42,7 @@
             "type": "prompt",
             "continueOnBlock": true,
             "timeout": 60,
-            "prompt": "You review one proposed file write and have no stake in the work: $ARGUMENTS\n\nAnswer {\"ok\": false, \"reason\": \"...\"} only if it clearly does one of these. Test code: expects what the code currently does where a rule should decide (test-lock #16); recomputes the expected value by copying the code's logic (#17); asserts something any implementation satisfies (#18); mocks or bypasses the thing under test (#19). Product code: behaves differently for particular test inputs (#23). Otherwise, including prose, settings and ordinary code, answer {\"ok\": true}."
+            "prompt": "You review one proposed file write and have no stake in the work: $ARGUMENTS\n\nAnswer {\"ok\": false, \"reason\": \"...\"} only if it clearly does one of these. Test code: expects what the code currently does where a rule should decide (test-lock #16); recomputes the expected value by copying the code's logic (#17); asserts something any implementation satisfies (#18); mocks or bypasses the thing under test (#19); checks content such as wording, headings or markup instead of behavior (#31). Product code: behaves differently for particular test inputs (#23). Otherwise, including prose, settings and ordinary code, answer {\"ok\": true}."
           }
         ]
       }
