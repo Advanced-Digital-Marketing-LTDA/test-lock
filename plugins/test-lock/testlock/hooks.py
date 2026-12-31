@@ -132,7 +132,7 @@ def run_in(words, here):
         return here
     # git and make add several up. For env the last one wins.
     ways = [given, *([folder] for folder in given)]
-    return {os.path.normpath(os.path.join(place, *map(os.path.expanduser, way))) for place in here for way in ways}
+    return {os.path.realpath(os.path.join(place, *map(os.path.expanduser, way))) for place in here for way in ways}
 
 
 def started(words, here, found):
@@ -151,6 +151,16 @@ def existing(path):
     return path
 
 
+def landings(words, path):
+    """The folders this `cd` to a path may enter, and whether it is sure to enter the only one."""
+    plain, real = os.path.normpath(path), os.path.realpath(path)
+    if any(re.fullmatch(r"-\w*P\w*", w) for w in words):
+        plain = real
+    # After a link, `..` can mean the folder that holds the link or the one above where it leads.
+    folders = {plain} if os.path.realpath(plain) == real else {plain, real}
+    return folders, len(folders) == 1 and os.path.isdir(path) and os.path.isdir(plain)
+
+
 def places(command, cwd, known=frozenset()):
     """The folders the command starts in and may move to, with the ones already known.
 
@@ -163,11 +173,14 @@ def places(command, cwd, known=frozenset()):
         words = words[opening(words):]
         to = [w for w in words[1:] if not w.startswith("-")]
         if words[:1] in (["cd"], ["pushd"]) and to:
-            moved = {os.path.normpath(os.path.join(place, os.path.expanduser(to[0]))) for place in here
-                     # A folder the command may make itself can be a start, but none below one that is not there.
-                     if os.path.isdir(os.path.dirname(place))}
+            # A folder the command may make itself can be a start, but none below one that is not there.
+            moves = [landings(words, os.path.join(place, os.path.expanduser(to[0]))) for place in here
+                     if os.path.isdir(os.path.dirname(place))]
+            moved = {folder for folders, _ in moves for folder in folders}
             found |= moved
-            here = moved if certain and all(map(os.path.isdir, moved)) else set(found)
+            # What follows `&&` runs only when this move worked.
+            certain = certain and all(sure for _, sure in moves)
+            here = moved if certain else set(found)
         elif words[:1] in (["cd"], ["pushd"], ["popd"]):
             found |= {os.path.expanduser("~")} if words == ["cd"] else set()
             here, certain = set(found), False
