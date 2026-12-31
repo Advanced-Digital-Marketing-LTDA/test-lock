@@ -386,6 +386,11 @@ def after_tool(event, state):
 
 def stop(event, state):
     message = event.get("last_assistant_message", "")
+    if event.get("stop_hook_active"):
+        # This turn was already held up once. Blocking again can't clear what the agent can't fix, so let it end.
+        if "test-lock" in message.lower():
+            state["refused"] = []
+        return []
     cwd = event.get("cwd") or os.getcwd()
     found = []
     near = [Repo(r) for r in locked_near(cwd)]

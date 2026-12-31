@@ -275,7 +275,7 @@ def check(changes, rule_ids=(), judge_globs=(), blocks=frozenset(), own_packages
 
     tests = [c for c in changes if _touches_tests(c, judge_globs)]
     product = [c.path for c in changes if _touches_product(c, judge_globs)]
-    rewrote = [c.path for c in tests if c.old is not None and c.kind(judge_globs) == "test"]
+    rewrote = [c.path for c in tests if c.old is not None and c.kind(judge_globs) == "test" and c.path not in approved]
     if product and tests_only:
         found.append(Violation(22, ", ".join(product), "product code changed in a test-only job."))
     if product and rewrote:
