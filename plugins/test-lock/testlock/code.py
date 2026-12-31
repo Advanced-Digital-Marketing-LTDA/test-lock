@@ -145,7 +145,9 @@ def _python(text):
                 depth += sum(body.count(c) for c in "([{") - sum(body.count(c) for c in ")]}")
                 if later > number and not inside and body.strip() and len(body) - len(body.lstrip()) <= indent:
                     break
-                if raw[later].strip():
+                # A comment that is not inside the function belongs to what comes next.
+                above = not body.strip() and raw[later].lstrip().startswith("#") and len(raw[later]) - len(raw[later].lstrip()) <= indent
+                if raw[later].strip() and not above:
                     last = later
             end = sum(len(x) + 1 for x in lines[: last + 1]) - 1
             unit = _unit(text, m.group(2), sum(len(x) + 1 for x in lines[: _decorated(lines, raw, number)]), end, False)
@@ -155,16 +157,22 @@ def _python(text):
     return found
 
 
+_ALIAS = re.compile(r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:it|test)(?:\s*\.\s*\w+)*\s*(?=[;\n]|$)")
+
+
 def _js(text):
     masked = mask(text, "js")
     found = []
-    for m in re.finditer(r"(?<![.\w])(?:it|test)((?:\.\w+)*)\s*(?=\()", masked):
-        end = closing(masked, m.end(), "()")
-        if m.group(1) == ".prop":
-            end = closing(masked, end, "()")
+    # A test can go by another name, as in `const run = it`.
+    names = "|".join(["it", "test", *map(re.escape, _ALIAS.findall(masked))])
+    for m in re.finditer(rf"(?<![.\w$])(?:{names})((?:\s*\.\s*\w+)*)\s*(?=\()", masked):
+        opening, end = m.end(), closing(masked, m.end(), "()")
+        # it.each(table)(title, ...): the title and the test are in the last pair of brackets.
+        while after := re.compile(r"\s*\(").match(masked, end):
+            opening, end = after.end() - 1, closing(masked, after.end() - 1, "()")
         body = masked[m.start():end]
-        title = re.search(r"\(\s*(['\"`])(.*?)\1", text[m.start():end], re.S)
-        generated = m.group(1) == ".prop" or bool(re.search(r"\bfc\.(assert|check)\b", body))
+        title = re.match(r"\(\s*(['\"`])(.*?)\1", text[opening:end], re.S)
+        generated = re.search(r"\bprop\b", m.group(1)) is not None or bool(re.search(r"\bfc\.(assert|check)\b", body))
         found.append(_unit(text, title.group(2) if title else "test", m.start(), end, generated))
     return found
 

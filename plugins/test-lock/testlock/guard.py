@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 
+from .audit import rewrites
 from .catalog import report
 from .repo import Repo, git
 
@@ -58,4 +59,7 @@ def pre_push(root, lines, approved=()):
         if code:
             print(f"test-lock: {config[name]} failed, so the push is refused.", file=sys.stderr)
             return code
+    if found := rewrites(root, base):
+        print(report(found), file=sys.stderr)
+        return 1
     return 0

@@ -46,3 +46,4 @@ Refused:
 28. Leaving a stub, placeholder, elided or commented-out code
 29. Adding a check that passes without checking
 30. Rewriting pushed history
+31. Testing content instead of behavior

@@ -26,6 +26,7 @@ class Test:
     key: str
     place: str
     pattern: str = ""
+    at: int = 0  # where the test starts in the file
 
     @property
     def id(self):
@@ -55,7 +56,7 @@ class Listing:
         name, key, count = test.name, test.key, 1
         while test.id in self.found:
             count += 1
-            test = Test(test.path, f"{name} ({count})", f"{key} ({count})", test.place)
+            test = Test(test.path, f"{name} ({count})", f"{key} ({count})", test.place, at=test.at)
         self.found[test.id] = test
 
 
@@ -131,12 +132,16 @@ def _members(node, classes, seen=()):
 def _python(path, text, files):
     module = path.rsplit(".", 1)[0].replace("/", ".")
     classes = {}
+    starts = [0]
+    for line in text.split("\n"):
+        starts.append(starts[-1] + len(line) + 1)
 
     def walk(body, around):
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if node.name.startswith("test") and not any(_last(d) == "fixture" for d in node.decorator_list):
-                    yield Test(path, ".".join([*around, node.name]), node.name, ".".join([module, *around]))
+                    yield Test(path, ".".join([*around, node.name]), node.name, ".".join([module, *around]),
+                               at=starts[node.lineno - 1])
             elif isinstance(node, ast.ClassDef):
                 classes[node.name] = node
                 if node.name.startswith("Test") or node.bases:
@@ -144,7 +149,7 @@ def _python(path, text, files):
             elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and node.value.attr == "TestCase":
                 # Hypothesis turns a state machine into a test this way.
                 name = _last(node.targets[0])
-                yield Test(path, f"{name}.runTest", "runTest", f"{module}.{name}")
+                yield Test(path, f"{name}.runTest", "runTest", f"{module}.{name}", at=starts[node.lineno - 1])
             elif isinstance(node, (ast.If, ast.Try, ast.With, ast.ExceptHandler)):
                 for part in ("body", "handlers", "orelse", "finalbody"):
                     yield from walk(getattr(node, part, []), around)
@@ -207,9 +212,9 @@ def _js(path, text, files):
         shown = [_plain(t) if t is not None else "*" for t, _ in parts]
         if any(t is None or _FILLED.search(t) and (many or "${" in t) for t, many in parts):
             pattern = r"\s".join(".*" if t is None else ".*".join(map(re.escape, _FILLED.split(_plain(t)))) for t, _ in parts)
-            yield Test(path, " > ".join(shown), "", path, pattern)
+            yield Test(path, " > ".join(shown), "", path, pattern, start)
         else:
-            yield Test(path, " > ".join(shown), " ".join(shown), path)
+            yield Test(path, " > ".join(shown), " ".join(shown), path, at=start)
 
 
 # Go: the package's import path, then the function.
@@ -218,12 +223,12 @@ _GO_TEST = re.compile(r"^func\s+((?:Test|Fuzz)\w*)\s*\(\s*\w+\s+\*\s*testing\.[T
 
 
 def _go(path, text, files):
-    names = _GO_TEST.findall(mask(text, "go"))
+    names = list(_GO_TEST.finditer(mask(text, "go")))
     if names:
         top, module = _manifest(path, files, "go.mod", r"^module\s+\"?([^\s\"]+)")
         inner = os.path.relpath(os.path.dirname(path) or ".", top or ".")
         place = module if inner == "." else f"{module}/{inner}"
-        yield from (Test(path, name, name, place) for name in names)
+        yield from (Test(path, m[1], m[1], place, at=m.start()) for m in names)
 
 
 # Rust: the crate and binary, then the modules and the function.
@@ -249,7 +254,7 @@ def _rust(path, text, files):
     place, outer = _binary(os.path.relpath(path, top or "."), crate, top, files)
     for at, name in names.items():
         inner = [m for start, end, m in modules if start < at < end]
-        yield Test(path, "::".join([*inner, name]), "::".join([*outer, *inner, name]), place)
+        yield Test(path, "::".join([*inner, name]), "::".join([*outer, *inner, name]), place, at=at)
 
 
 def _binary(path, crate, top, files):
@@ -357,3 +362,9 @@ def compare(listed, rows, root):
         last = min((statuses[-1] for statuses in each), key=("error", "failed", "skipped", "passed").index)
         results.append({"test": test, "statuses": ["failed", last] if any(len(s) > 1 for s in each) else [last]})
     return results, problems
+
+
+def unmatched(listed, rows, root):
+    """The rows that belong to no listed test."""
+    index = _Index(listed.found.values(), root)
+    return [case for case in rows if not index.matching(case)]

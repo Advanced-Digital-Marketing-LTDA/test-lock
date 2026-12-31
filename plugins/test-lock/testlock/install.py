@@ -7,10 +7,11 @@ import shutil
 import sys
 from pathlib import Path
 
+from . import audit
 from .code import kind_of
 from .guard import install_pre_push
 from .paths import CHECK_SCRIPT
-from .repo import command_files, git
+from .repo import LIST, command_files, git, opened_in
 
 PLUGIN = Path(__file__).resolve().parent.parent
 TEMPLATES = PLUGIN / "templates"
@@ -101,11 +102,13 @@ def read(root, path):
     return target.read_text() if target.exists() else ""
 
 
-def run(args):
+def run(args, state, kept):
     if bool(args.cases) != bool(args.cases_command):
         print("test-lock: --cases and --cases-command go together.", file=sys.stderr)
         return 2
     root = Path(git(os.path.abspath(args.repo), "rev-parse", "--show-toplevel").strip())
+    if not audit.gate(args, str(root), state, kept):
+        return 1
     write(root, ".test-lock/config.json", json.dumps(
         {"base_branch": args.base, "test_command": args.test, "mutation_command": args.mutation,
          "judge_globs": args.judge, **({"setup_command": args.setup} if args.setup else {}),
@@ -136,6 +139,9 @@ def run(args):
     judge = tuple(args.judge) + command_files(json.loads(read(root, ".test-lock/config.json")), set(tracked))
     texts = {p: read(root, p) if CHECK_SCRIPT.match(p) else None for p in tracked if p}
     frozen = [p for p, text in texts.items() if kind_of(p, text, judge) in ("test", "snapshot", "judge")]
+    # The tests that the owner opened for fixing stay open.
+    opened = opened_in(json.loads(read(root, LIST) or '{"tests": []}')["tests"], lambda p: read(root, p) or None)
+    frozen = [p for p in frozen if p not in opened]
     existing = json.loads(read(root, ".claude/settings.json") or "{}")
     write(root, ".claude/settings.json", json.dumps(settings(existing, frozen), indent=2) + "\n")
     owners = "".join(f"{p} @{args.owner}\n" for p in OWNED)

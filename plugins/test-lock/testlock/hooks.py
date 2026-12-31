@@ -11,6 +11,7 @@ from collections import Counter
 from fnmatch import fnmatch
 from pathlib import Path
 
+from . import audit
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
 from .command import OPENERS, SHELLS, check_command, opening, reads_only, segments, starts_tests, writes
@@ -32,7 +33,9 @@ RESTORE = re.compile(
     + r"|checkout(\s+HEAD)?\s+--" + _PATHS
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Names that switch the hooks off or grant approvals.
-SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
+SELF_GRANT = re.compile(r"disableAllHooks|(approvals|kept)\.json|\.claude/(test-lock|plugins)")
+# In a repository that is not locked yet, only what the owner keeps and what the audit stored matter.
+SELF_KEEP = re.compile(r"\bkept\.json|\.claude/test-lock\b")
 
 
 def home():
@@ -261,7 +264,7 @@ def protected_targets(repo, targets, state):
             hit.add(relative)
         for path in sorted(hit):
             kind = repo.category(path, show(repo.root, repo.base, path), pinned.get(path))
-            if kind in PROTECTED and path not in approved and not (repo.installing and kind in ("lock", "judge", "rules")):
+            if kind in PROTECTED and path not in approved and path not in repo.opened and not (repo.installing and kind in ("lock", "judge", "rules")):
                 found.append(Violation(PROTECTED[kind], path, "this command would create, change or delete it."))
     return found
 
@@ -287,6 +290,8 @@ def check_bash(command, cwd, state):
         found = [Violation(26, t, "this command writes to Claude's settings, plugins or lock state.")
                  for t in targets if off_limits(t)]
         if not repos:
+            if SELF_KEEP.search(command) and (targets or INLINE_WRITE.search(command)):
+                found.append(Violation(26, command[:77], "this command names lock state and writes files."))
             return found
         found += check_command(command)
     except ValueError:
@@ -425,6 +430,19 @@ def user_prompt(event, state):
                 paths = [p for line in grants for p in re.split(r"[,\s]+", line) if p]
                 approvals[root] = sorted(set(approvals.get(root, [])) | set(paths))
             save("approvals", approvals)
+    if keeps := [k.strip() for k in re.findall(r"^\s*keep test-lock:\s*(.+)$", prompt, re.I | re.M)]:
+        keep(keeps, event.get("cwd") or os.getcwd())
+
+
+def keep(entries, cwd):
+    """Remember the bad tests the owner keeps, as they are now. The repository need not be locked yet."""
+    roots = {root_of(cwd), *(root_of(os.path.join(cwd, n)) for n in os.listdir(cwd) if os.path.isdir(os.path.join(cwd, n)))}
+    with held("kept"):
+        kept = load("kept")
+        for root in filter(None, roots):
+            now = {entry: audit.keep_digest(root, entry) for entry in entries}
+            kept[root] = {**kept.get(root, {}), **{entry: held_to for entry, held_to in now.items() if held_to}}
+        save("kept", kept)
 
 
 def run(name, event):
