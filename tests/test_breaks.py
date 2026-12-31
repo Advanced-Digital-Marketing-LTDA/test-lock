@@ -24,7 +24,7 @@ FILES = {
                          "#[cfg(test)]\nmod tests {{\n    fn helper() -> bool {{ 1 + 1 == 2 }}\n}}\n"),
 }
 CHECKS = {"js": ["node", "--check"], "go": ["gofmt", "-e", "-l"],
-          "rust": ["rustc", "--crate-type=lib", "--emit=metadata", "-Awarnings", "-o", "/dev/null"]}
+          "rust": ["rustc", "--crate-type=lib", "--emit=metadata", "-Awarnings", "-o", "checked"]}
 
 
 def runs(lang, path, text):
