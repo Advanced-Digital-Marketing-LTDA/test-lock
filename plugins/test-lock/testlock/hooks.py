@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .borrowed import UNBACKED_CLAIM
 from .catalog import Violation, report
-from .command import check_command, reads_only, segments, writes
+from .command import SHELLS, check_command, reads_only, segments, writes
 from .guard import install_pre_push, installed
 from .repo import Repo, is_locked, locked_near, read, root_of
 
@@ -31,6 +31,8 @@ RESTORE = re.compile(
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|approvals\.json|\.claude/(test-lock|plugins)")
+# Words that can stand before a command in the same shell.
+OPENERS = {"{", "}", "!", "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "time", "command", "builtin"}
 
 
 def home():
@@ -90,16 +92,42 @@ def off_limits(path):
                for n in ("plugins", "test-lock", "settings.json", "settings.local.json"))
 
 
+def opening(words):
+    """The words that open a simple command before its program: assignments, and shell words such as `then`."""
+    return next((i for i, w in enumerate(words) if w not in OPENERS and not re.match(r"\w+=", w)), len(words))
+
+
+def shell_script(words):
+    """The script a command hands to a new shell, as in `bash -c 'cd repo'`, or None."""
+    if words and os.path.basename(words[0]) in SHELLS:
+        for flag, script in zip(words[1:], words[2:]):
+            if re.fullmatch(r"-\w*c", flag):
+                return script
+    return None
+
+
 def places(command, cwd):
-    """The folders the command starts in and moves to."""
-    found = {cwd}
-    for words, _, _ in segments(command):
+    """The folders the command starts in and may move to.
+
+    Plain commands joined by `&&`, `;` or new lines are followed move by move. Where a move may not run, may fail or
+    may not last, every folder found so far can be the one the next move starts from."""
+    parsed = segments(command)
+    plain = all(after in ("&&", ";", "") and not set(words[:opening(words)]) & OPENERS for words, _, after in parsed)
+    found, inner, here, certain = {cwd}, set(), {cwd}, plain
+    for words, _, after in parsed:
+        words = words[opening(words):]
         to = [w for w in words[1:] if not w.startswith("-")]
         if words[:1] in (["cd"], ["pushd"]) and to:
-            to = os.path.expanduser(to[0])
-            # A cd in a subshell moves nothing after it, so each folder reached so far can be the one it starts from.
-            found |= {os.path.normpath(os.path.join(place, to)) for place in found if os.path.isdir(place)}
-    return found
+            moved = {os.path.normpath(os.path.join(place, os.path.expanduser(to[0]))) for place in here}
+            found |= moved
+            here = moved if certain and all(map(os.path.isdir, moved)) else set(found)
+        elif words:
+            certain = False
+            if script := shell_script(words):
+                inner |= {folder for place in here for folder in places(script, place)}
+        if after == ";":
+            certain = plain
+    return found | inner
 
 
 def worked_in(command, cwd):
