@@ -35,13 +35,21 @@ def _strip_text(command):
                       else m["kept"] or _strip_text(m["rest"] or ""), command)
 
 
-def segments(command):
-    """[(words, redirect targets, separator that follows)] for each simple command."""
-    text = _strip_text(command).replace("\n", " ; ")
+# The number of the stream that a redirect is for, and streams that are joined or closed, as in 2>&1 or >&-.
+# Neither names a file, and both would read as words. Quoted text is kept.
+_STREAMS = re.compile(r"""(?P<kept>'[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<>])\d+(?=[<>])|"""
+                      r"""(?<![<>&])[<>]&[ \t]*(?:\d+-?|-)(?=[\s;&|()<>`]|$)""", re.S)
+
+
+def segments(command, inputs=True):
+    """[(words, redirect targets, separator that follows)] for each simple command.
+
+    A file read with < is one of the words, unless `inputs` is false."""
+    text = _STREAMS.sub(lambda m: m["kept"] or " ", _strip_text(command)).replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.commenters = ""
     lexer.whitespace_split = True
-    found, words, targets, redirect = [], [], [], False
+    found, words, targets, redirect, skipped = [], [], [], False, False
     # The lexer joins neighbouring punctuation, as in ");". Take brackets apart so each one separates.
     # A command in <( ) or >( ) is a command of its own.
     tokens = (part.lstrip("<>") if part.endswith("(") else part for token in lexer
@@ -50,12 +58,14 @@ def segments(command):
     for token in tokens:
         if token in SEPARATORS or token == "|&":
             found.append((words, targets, token.replace("|&", "|")))
-            words, targets, redirect = [], [], False
+            words, targets, redirect, skipped = [], [], False, False
         elif set(token) <= set("<>&|") and set(token) & set("<>"):
-            redirect = ">" in token
+            redirect, skipped = ">" in token, token == "<" and not inputs
         elif redirect:
             targets.append(token)
             redirect = False
+        elif skipped:
+            skipped = False
         else:
             words.append(token)
     found.append((words, targets, ""))
@@ -91,9 +101,7 @@ def _reading(command):
     """For each simple command, whether it can only read."""
     if UNSETTLED.search(command):
         return [False for _ in segments(command)]
-    # Joining the two output streams writes no file.
-    return [_reads(words, targets) if words else not targets
-            for words, targets, _ in segments(re.sub(r"(?<=\s)2>&1(?![^\s;|&)])", "", command))]
+    return [_reads(words, targets) if words else not targets for words, targets, _ in segments(command)]
 
 
 def reads_only(command):
@@ -111,7 +119,7 @@ def _after(parsed, index):
 def writes(command, cwd):
     """Absolute paths a command writes, moves or deletes, as far as its text shows."""
     found = []
-    for words, targets, _ in segments(command):
+    for words, targets, _ in segments(command, inputs=False):
         while words and (re.match(r"^\w+=", words[0]) or words[0] in ("sudo", "env", "command", "xargs")):
             words = words[1:]
         program = os.path.basename(words[0]) if words else ""
