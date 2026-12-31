@@ -24,8 +24,8 @@ def restore(root, base, judge_globs, kinds):
         return {p for p in git(root, *args).split("\0") if p and category(p, judge_globs) in kinds}
 
     old = deciding("ls-tree", "-r", "-z", "--name-only", checked_ref(base))
-    for path in deciding("ls-files", "-z") - old:
-        os.remove(os.path.join(root, path))
+    if brought := deciding("ls-files", "-z") - old:
+        git(root, "rm", "-q", "-f", "--", *sorted(brought))
     if old:
         git(root, "checkout", base, "--", *sorted(old))
 
@@ -95,11 +95,13 @@ def run(job, root, base, folder=None):
     if folder:
         run_identity, started = evidence.identity(root), evidence.now()
         env["TEST_LOCK_EVIDENCE"] = str(evidence.clear(folder, job))
+        agreed = evidence.committed(root)
     code, output, taken = 0, "", None
     for name in names:
         offline = name != "setup_command"
         if folder and offline:
-            taken = evidence.environment(root, config)
+            taken = {**evidence.environment(root, config), "committed": agreed}
+            evidence.drop_reports(root, config)
         print(f"test-lock: running {config[name]}", file=sys.stderr, flush=True)
         command = (boxed(config[name], os.getuid(), os.getgid(), os.environ["HOME"], offline=True) if offline
                    else ["sh", "-c", config[name]])
@@ -109,8 +111,9 @@ def run(job, root, base, folder=None):
             break
     if folder:
         # A failed setup never reached the tests, so nothing has taken the versions yet.
-        taken = taken or evidence.environment(root, config)
-        evidence.record(folder, root, job, run_identity, config, taken, started, code, output)
+        taken = taken or {**evidence.environment(root, config), "committed": agreed}
+        evidence.record(folder, root, job, run_identity, config, taken, started, code, output,
+                        base=git(root, "rev-parse", checked_ref(base)).strip())
     return code
 
 
