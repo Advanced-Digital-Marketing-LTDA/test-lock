@@ -27,7 +27,7 @@ The audit works on a temporary copy and changes no test. It names each bad test 
 1. It compares the tests in the files with the ones the test command reports.
 2. Patterns find skips, dropped inputs, pinned seeds, snapshots, fixed examples and mocks of your own code.
 3. It breaks the product code (Python, JavaScript, TypeScript, Go and Rust) and names each test that never fails.
-4. A separate model reads each test file for copied logic, expectations taken from the code and tests of content. Each finding has to quote the test. This step sends your tests and the functions they name to Claude.
+4. A separate model reads each test file for copied logic, expectations taken from the code and tests of content. Each finding has to quote one whole line of the test. This step sends your tests and the functions they name to Claude.
 
 A test it can't judge makes it fail, with the reason. So does a run that gives no result, even in a repository without tests. A test that only lacks a rule citation is listed on its own and doesn't block. To keep a bad test, write `keep test-lock: <path> :: <test>` in your message to the agent. That ends when the test changes.
 
