@@ -2,6 +2,7 @@
 import os
 import re
 import shlex
+from itertools import dropwhile
 
 from .catalog import Violation
 
@@ -286,9 +287,7 @@ def _handed(words):
     if program in SHELLS:
         return _code(args) if runs else ""
     if runs and program != "ssh":
-        while args and (args[0].startswith("-") or args[0].isdigit()):
-            args = args[1:]
-        return " ".join(args)
+        return " ".join(dropwhile(lambda w: w.startswith("-") or w.isdigit(), args))
     if not any(ord(c) in _SIGNS for w in args for c in w):
         return ""
     return " ".join(shlex.quote(w) if re.search(r"""[\s'"\\]""", w) else w for w in args)
