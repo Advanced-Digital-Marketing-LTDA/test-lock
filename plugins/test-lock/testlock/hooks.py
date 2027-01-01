@@ -32,6 +32,8 @@ RESTORE = re.compile(
     r"\s*(cd\s+[\w./~-]+\s*&&\s*)?git\s+(restore(\s+--(staged|worktree))*(\s+--)?" + _PATHS
     + r"|checkout(\s+HEAD)?\s+--" + _PATHS
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
+# Brings the clone up to date with its own remote. Any other form can move the base, or start a program.
+FETCH = re.compile(r"[ \t]*git[ \t]+fetch([ \t]+origin([ \t]+\w[\w./-]*)?)?[ \t]*")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|(approvals|kept)\.json|\.claude/(test-lock|plugins)")
 # In a repository that is not locked yet, only what the owner keeps and what the audit stored matter.
@@ -284,7 +286,7 @@ def check_bash(command, cwd, state):
             # git can start helpers its settings name, so what a read left alone is checked, not assumed.
             state.setdefault("before_read", {}).update({repo.root: repo.fingerprint() for repo in repos})
             return []
-        if RESTORE.fullmatch(command):
+        if RESTORE.fullmatch(command) or FETCH.fullmatch(command):
             return []
         targets = writes(command, cwd)
         found = [Violation(26, t, "this command writes to Claude's settings, plugins or lock state.")
