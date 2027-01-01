@@ -89,7 +89,7 @@ _QUOTED = str.maketrans("${", "\ue000\ue001")
 _UNQUOTED = str.maketrans("\ue000\ue001", "${")
 # Options of find and rg that write a file or start a program. In rg, z counts unless it belongs to another option's value.
 FIND_ACTS = re.compile(r"-(?:exec|ok)(?:dir)?|-delete|-fls|-fprint[f0]?")
-RG_ACTS = re.compile(r"--(?:pre|hostname-bin)(?:=.*)?|--search-zip|-[^-ABCEMTdefgjmrt]*z.*")
+RG_ACTS = re.compile(r"(?s)--(?:pre|hostname-bin)(?:=.*)?|--search-zip|-[^-ABCEMTdefgjmrtz]*z.*")
 # What can start a program or write a file in awk: system(), a single |, >, and gawk's @ and extension().
 AWK_ACTS = re.compile(r"system|extension|[@>]|(?<!\|)\|(?!\|)")
 # sed commands that print, delete from the output or stop, each with the lines it is for.
