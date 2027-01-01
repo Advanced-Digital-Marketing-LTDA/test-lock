@@ -263,6 +263,8 @@ _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
+# The options of read that take the next word. The one after -a is a variable.
+_READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
 _MAY_BE_OPTION = re.compile(r"(?:^[-{])|\$(?!$|\(|\{?\w+\}?/)")
 
@@ -336,34 +338,55 @@ def _runs_piped(words):
     return program in SHELLS or program in INTERPRETERS and (bool(_STDIN & set(args)) or all(w.startswith("-") for w in args))
 
 
+def _filled(args):
+    """The variables that read fills in."""
+    while args and args[0].startswith("-"):
+        args = args[2 if _READ_TAKES_NEXT.fullmatch(args[0]) else 1:]
+    return args
+
+
 def _testing(text):
     """For each simple command, whether it may run tests: by its own words, by what is piped to it or listed for its loop,
     or as the end of a loop that ran some."""
-    found, files, fed, listing, handed, ran, loops = [], set(), False, False, False, False, 0
+    # `loops` holds what was known where each open loop begins. `depth` counts the brackets that are open in a list, and
+    # `more` says that what comes next is words of the list again, not a command in it.
+    found, files, variables, loops = [], set(), set(), []
+    fed = listing = handed = ran = more = False
+    depth = 0
     for marked, targets, after in _literal(text):
         words = [w.translate(_UNSIGNED) for w in marked + targets]
         words = words[:len(marked)] + [t for t in words[len(marked):] if "$(" in t or "`" in t]
+        words = ["for", "", "in"] * more + words
         start, named = opening(words), _names_test(words)
         command, ends, lists = words[start:], words[:1] == ["done"], words[start:start + 1] in (["for"], ["select"])
         # A list can go on in commands of its own, as in: for f in $(ls tests); do
-        listing = lists or listing and "do" not in words[:start]
-        begins = sum(w in _LOOPS for w in words[:start + 1])
-        loops += begins
+        inside = listing and "do" not in words[:start]
+        listing = lists or inside
+        begins = 0 if more else sum(w in _LOOPS for w in words[:start + 1])
+        loops += [(handed, inside, depth, variables)] * begins
         handed = handed or begins > 0 and fed or listing and named
         if begins and (lists or command[:1] == ["read"]):
-            variables = set(command[1:2] if lists else command[1:])
-            options = lists and any(_MAY_BE_OPTION.search(_named(w, files)) for w in command[3:])
-            files = files - variables if options else files | variables
+            variables = set(command[1:2] if lists else _filled(command[1:]))
+            files = files | variables
+        if lists:
+            depth = int(command[2:3] != ["in"])
+            if any(_MAY_BE_OPTION.search(_named(w, files - variables)) for w in command[3:]):
+                files = files - variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
         fills = any("$(" in w or "`" in w for w in words)
         runs = (fed and _runs_piped(command) or handed and _starts(command, files)
                 or named and (fills or not lists) and not _only_talks(words))
-        looks = bool(command) and _reads(marked[start:], targets) and not fills
+        looks = bool(marked[start:]) and _reads(marked[start:], targets) and not fills
         # A loop's result is that of its `done`, and its list is no part of it.
         ran = ran or runs and not looks and not lists
         found.append(runs or ran and ends)
-        loops = max(0, loops - ends)
-        handed, ran = handed and loops > 0, ran and loops > 0
+        if ends and loops:
+            # A loop in another one's list hands its files on.
+            around, listing, depth, variables = loops.pop()
+            handed = around or listing and handed
+        ran = ran and bool(loops)
+        depth += (after == "(") - (after == ")")
+        more = listing and depth == 0 and after == ")"
         fed = after in ("|", "(", ")") and (fed or named)
     return found
 
