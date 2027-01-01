@@ -42,9 +42,12 @@ def delete(root, how):
     """Take the lock out of the checked-out tree."""
     if how == "uncommitted":
         os.remove(os.path.join(root, LOCK))
-    elif how == "committed":
+    elif how != "merged":
         git(root, "rm", "-rq", ".test-lock")
         git(root, "commit", "-qm", "delete")
+        if how == "hidden":
+            # git now shows this commit without the ones before it, but still pushes them.
+            git(root, "replace", "--graft", "HEAD")
     else:
         # A merge that keeps nothing of the locked side.
         git(root, "checkout", "-q", "plain")
@@ -66,7 +69,7 @@ def test_work_that_never_had_the_lock_can_be_pushed_and_deleted(name, more, canc
 
 
 @IN_A_REPO
-@given(name=names, more=st.integers(0, 3), how=st.sampled_from(["uncommitted", "committed", "merged"]), inside=st.booleans())
+@given(name=names, more=st.integers(0, 3), how=st.sampled_from(["uncommitted", "committed", "hidden", "merged"]), inside=st.booleans())
 def test_deleting_the_lock_never_opens_a_push(name, more, how, inside):
     # rule: R-lock-7
     with clone(name) as root:
@@ -94,11 +97,24 @@ def test_a_locked_commit_is_not_pushed_from_a_tree_without_the_lock(name, first)
 
 
 @IN_A_REPO
+@given(name=names, tip=st.integers(1, 16 ** 40 - 1))
+def test_a_push_that_git_cannot_look_into_is_refused(name, tip):
+    # rule: R-lock-7
+    with clone(name) as root:
+        git(root, "checkout", "-q", "plain")
+        head = git(root, "rev-parse", "HEAD").strip()
+        for sha, refused in ((head, False), (f"{tip:040x}", True)):
+            done = subprocess.run([".git/hooks/pre-push"], cwd=root, input=f"refs/heads/a {sha} refs/heads/a {'0' * 40}\n",
+                                  capture_output=True, text=True)
+            assert (done.returncode != 0) == refused
+
+
+@IN_A_REPO
 @given(name=names, code=st.integers(0, 3))
 def test_a_tree_with_the_lock_is_pushed_only_when_its_check_passes(name, code):
     # rule: R-lock-4
     with clone(name) as root:
-        commit(root, LOCK, f"raise SystemExit({code})\n")
+        commit(root, LOCK, f"# {name}\nraise SystemExit({code})\n")
         assert push(root, "main") == (code == 0)
 
 

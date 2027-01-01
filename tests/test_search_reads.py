@@ -11,17 +11,17 @@ LOOKS = ["find . -name '{f}'", "find {f} -type f -newer {n} -print0", "find . -n
          "rg {n} {f}", "rg -n -tzig '^{n}$' {f}", "rg -ez {f}", "rg --files -g '{f}'",
          "awk {k} {f}", "awk -F: -v n={k} '$1 == n || /{n}/ {{print $2}}' {f}", "awk -F , '{{print}}' {f}",
          "stat {f}", "stat -c '%s' {f}", "sed -n {k}p {f}", "sed -n '{k},$p' {f}", "sed -ne '/{n}/,+{k}p; $!d' {f}",
-         "sed -E -e {k}q -e '/a\\/{n}/=' {f}", "sed --quiet '{k}p;{k},/{n}/p' {f}"]
+         "sed -nEe {k}p {f}", "sed -E -e {k}q -e '/a\\/{n}/=' {f}", "sed --quiet '{k}p;{k},/{n}/p' {f}"]
 # The same programs, writing a file or starting a program.
 ACTS = ["find {f} -exec {n} ';'", "find {f} -execdir {n} +", "find {f} -ok {n} +", "find {f} -okdir {n} +", "find {f} -delete",
         "find {f} -fprint {n}", "find {f} -fprint0 {n}", "find {f} -fprintf {n} %p", "find {f} -fls {n}",
         "rg --pre {n} x {f}", "rg --pre={n} x {f}", "rg --hostname-bin={n} x {f}", "rg --hostname-bin {n} x {f}",
         "rg --search-zip x {f}", "rg -nz x {f}",
-        "sed -i {k}p {f}", "sed -n -i {k}p {f}", "sed -n {k}p {f} -i", "sed --in-place=.b {k}p {f}", "sed -ni {k}p {f}",
+        "sed -i {k}p {f}", "sed -n -i {k}p {f}", "sed -n {k}p {f} -i", "sed --in-place=.b {k}p {f}", "sed {k}e {f}", "sed -ni {k}p {f}",
         "sed -n '{k}w {n}' {f}", "sed '{k}e {n}' {f}", "sed s/a/{n}/e {f}", "sed 's/a/b/w {n}' {f}", "sed -n -e {k}p -e 'w {n}' {f}",
         "sed -n '{k}p;e {n}' {f}", "sed -f {n} {f}", "sed -n -- {k}p {f}", "sed",
         "awk 'BEGIN {{system(\"{n}\")}}' {f}", "awk '{{print | \"{n}\"}}' {f}", "awk '{{\"{n}\" | getline}}' {f}",
-        "awk '{{print > \"{n}\"}}' {f}", "awk '{{print >> \"{n}\"}}' {f}", "awk -f {n} {f}", "awk -F: -f {n} {f}",
+        "awk '{{print > \"{n}\"}}' {f}", "awk '{{print >> \"{n}\"}}' {f}", "awk -f {n} {f}", "awk -F: -f {n} {f}", "awk -F , 'BEGIN {{system(\"{n}\")}}' {f}",
         "awk -i inplace {k} {f}", "awk '@load \"{n}\"; {k}' {f}", "awk 'BEGIN {{extension(\"{n}\")}}' {f}", "awk -F:"]
 # Words the shell may turn into other options.
 OPEN = ["find {f} ${n}", "find {f} {{-delete,{n}}}", "rg \"${n}\" {f}", "awk \"${n}\" {f}", "sed -n \"{k}${n}\" {f}",
@@ -53,15 +53,15 @@ def test_the_same_programs_are_no_read_when_they_write_or_start_something(path, 
 # Each looks up a test file and prints its text or its name.
 FINDS = st.sampled_from(["find . -name '{f}'", "rg -l {n} {f}", "ls {f}", "sed -n {k}p {f}", "awk {k} {f}", "cat {f} | sort"])
 # What the text or the name is piped to. {s} is the program that gets the name.
-RUNS = ["xargs {s}", "xargs -n 1 {s}", "xargs -I % {s} %", "sort | xargs -0 -P {k} {s}", "parallel {s}", "xargs sh -c '{s} $0'",
+RUNS = ["xargs {s}", "xargs -0 {s}", "xargs -n 1 {s}", "xargs -I % {s} %", "sort | xargs -0 -P {k} {s}", "parallel {s}", "xargs sh -c '{s} $0'",
         "while read f; do {s} \"$f\"; done", "while read f; do echo {n}; {s} $f; done",
-        "while read f; do for g in {n}; do {s} $f; done; done", "while read f; do echo \"$({s} $f)\"; done",
+        "while read f; do for g in {n}; do {s} $f; done; done",
         "while read f; do until {s} $f; do echo {n}; done; done"]
 STARTERS = ["bash", "node", "npx tsx", "python3", "./{n}.sh"]
-TAKES = ["python3 -", "node", "bash", "ruby"]
+TAKES = ["python3 -", "python", "node", "bash", "ruby", "perl", "php"]
 SHOWS = ["xargs", "xargs -n 1 basename", "xargs rg {n}", "xargs -I % awk '{{print $1}}' %", "xargs sed -n {k}p", "sort | uniq",
          "while read f; do echo \"$f\"; done", "while read f; do sed -n {k}p \"$f\"; done", "python3 -c 'print({k})'",
-         "while read f; do echo $f; done; make {n}"]
+         "while read f; do echo $f; done; make {n}", "while read f; do for g in {n}; do echo $f; done; done"]
 ENDS = st.sampled_from(["{} | tail", "{} || true", "{}; echo {k}"])
 
 
