@@ -34,6 +34,10 @@ RESTORE = re.compile(
     + r"|(status|diff|log|show)(\s+(?!--ou|-o)[^\s;&|<>`$]+)*)\s*")
 # Brings the clone up to date with its own remote. Any other form can move the base, or start a program.
 FETCH = re.compile(r"[ \t]*git[ \t]+fetch([ \t]+origin([ \t]+\w[\w./-]*)?)?[ \t]*")
+# What Claude Code sends when a command in the background ends. Claude writes the description in the summary, so only
+# the task ahead of it and the words after it count, and the whole message has to match.
+ENDED = re.compile(r"<task-notification>\n<task-id>(?P<task>[^<>]+)</task-id>\n(?:<(?P<tag>[\w-]+)>[^<>]*</(?P=tag)>\n)*"
+                   r"<summary>(?s:.*?)(?P<passed>\" completed \(exit code 0\))?</summary>\n</task-notification>")
 # Names that switch the hooks off or grant approvals.
 SELF_GRANT = re.compile(r"disableAllHooks|(approvals|kept)\.json|\.claude/(test-lock|plugins)")
 # In a repository that is not locked yet, only what the owner keeps and what the audit stored matter.
@@ -351,6 +355,20 @@ def finished(event):
     return not (asked.get("run_in_background") or answered.get("backgroundTaskId") or answered.get("interrupted"))
 
 
+def still_running(state):
+    """The full runs in the background whose code is the same as when they started."""
+    return {task: (root, code) for task, (root, code) in state.get("running", {}).items()
+            if is_locked(root) and Repo(root).fingerprint() == code}
+
+
+def background_end(prompt, state):
+    """A full run in the background counts once Claude Code tells that it ended well."""
+    ended = ENDED.fullmatch(prompt.strip())
+    root, code = state["running"].pop(ended["task"], (None, None)) if ended else (None, None)
+    if root and ended["passed"]:
+        state.setdefault("passed", {})[root] = code
+
+
 def runs_inside(command, cwd, root):
     """True when the command runs at the top of the repository, so it covers all of it."""
     words = segments(command)[0][0]
@@ -382,8 +400,11 @@ def after_tool(event, state):
                 for change in repo.changes():
                     if change.new is not None and repo.category(change.path, change.old, change.new) == "test":
                         pinned.setdefault(change.path, change.new)
-            elif not failed and finished(event) and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
-                state.setdefault("passed", {})[repo.root] = repo.fingerprint()
+            elif not failed and is_full_run(command, test_command) and runs_inside(command, cwd, repo.root):
+                if finished(event):
+                    state.setdefault("passed", {})[repo.root] = repo.fingerprint()
+                elif isinstance(response, dict) and (task := response.get("backgroundTaskId")):
+                    state["running"][task] = (repo.root, repo.fingerprint())
         only_read = (event.get("tool_name") == "Bash" and reads_only(command)
                      and state.get("before_read", {}).get(repo.root) == repo.fingerprint())
         if not only_read:
@@ -465,7 +486,9 @@ def run(name, event):
 def handle(name, event):
     key = session(event)
     state = load(key)
+    state["running"] = still_running(state)
     if name == "user-prompt":
+        background_end(event.get("prompt", ""), state)
         user_prompt(event, state)
         save(key, state)
         return 0, ""
