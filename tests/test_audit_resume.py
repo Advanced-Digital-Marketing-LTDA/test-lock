@@ -126,7 +126,7 @@ def home_of(root, name):
     """A HOME of its own, which holds the audit's saved results, with the stand-in model on the PATH."""
     home = os.path.join(os.path.dirname(root), name)
     put(home, "bin/claude", MODEL.format(python=sys.executable))
-    os.chmod(os.path.join(home, "bin/claude"), 0o755)
+    os.chmod(os.path.join(home, "bin/claude"), 0o700)
     with environment({"HOME": home, "PATH": f"{home}/bin:{os.environ['PATH']}", "CLAUDE_CONFIG_DIR": None}):
         yield
 
