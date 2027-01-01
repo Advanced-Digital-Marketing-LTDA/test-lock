@@ -56,7 +56,7 @@ def test_a_loop_variable_is_no_file_when_its_list_can_hold_an_option(reader, pat
 def test_a_command_gets_the_files_of_the_loops_around_it_only(path, name):
     # rule: R-read-1
     given_files, plain = f"for f in {path}; do {{}}; done", f"for i in {name}; do {{}}; done"
-    look, run = "cat $f", f"make {name}"
+    look, run = "cat $f", "make $x"
     for outer, runs in ((given_files, True), (plain, False)):
         for inner in (given_files, plain):
             body = inner.format(look)
@@ -76,6 +76,22 @@ def test_a_loops_result_holds_the_runs_in_it_and_no_earlier_ones(path, name):
         inner = f"for j in {name}; do {inside}; done"
         assert refused(f"for i in {name}; do {before}; {inner} | tail; done") == (inside == run), (before, inside)
         assert hidden(f"for i in {name}; do {before}; {inner}; done") == (run in (before, inside)), (before, inside)
+
+
+# What the shell does itself, and what it writes around other commands.
+BUILTINS = ["case {} in x) echo;; esac", "declare v={}", "exit {}", "export v={}", "let v={}", "local v={}", "readonly v={}", "return {}",
+            "set -- {}", "shift {}", "test -f {}", "typeset v={}", "break {}", "continue {}", "v=({} x)", "v+=({})"]
+
+
+@pytest.mark.parametrize("end", ["", " < /dev/null", " < $f", " <<< $f", " 2>&1"])
+@given(path=files, name=names)
+def test_a_command_in_a_loop_over_test_files_counts_when_it_can_start_one(end, path, name):
+    # rule: R-read-1
+    harmless = [b.format(word) for b in BUILTINS for word in (name, "$f")] + [f"make {name}", f"cat $f || {name}"]
+    for body, runs in [(b, False) for b in harmless] + [(f"make {name} $f", True), ("bash", True), ("v=; bash $f", True), ("xargs make", True), ("test -n \"$(./$f.test.sh)\"", True)]:
+        assert hidden(f"for f in {path}; do {body}; done{end}") == runs, (body, end)
+    for body in harmless:
+        assert hidden(f"for f in {path}; do {body}; bash $f; done{end}"), (body, end)
 
 
 @given(path=files, name=names)

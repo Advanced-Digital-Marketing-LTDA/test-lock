@@ -262,6 +262,8 @@ WRAPPERS = {"chroot", "doas", "env", "exec", "flock", "ionice", "nice", "nohup",
 _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for", "md5sum", "mv", "printf", "read",
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
+# What the shell does itself, without a program.
+_BUILTINS = {"break", "case", "continue", "declare", "exit", "export", "let", "local", "readonly", "return", "set", "shift", "test", "typeset"}
 _LOOPS = ("while", "until", "for", "select")
 # The options of read that take the next word. The one after -a is a variable.
 _READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
@@ -283,7 +285,7 @@ def _starts(words, files=()):
     """True when a command may start a program whose name it gets, such as a test file. `files` are the variables that hold one."""
     named = [_named(w, files).translate(_SIGNS) for w in words]
     program = [_known(w) for w in named[:1]]
-    return bool(words) and not (program[0] in _STARTS_NOTHING or _reads(program + named[1:], ()) or _only_talks(words))
+    return bool(words) and not (program[0] in _STARTS_NOTHING | _BUILTINS or _reads(program + named[1:], ()) or _only_talks(words))
 
 
 def _ahead(args):
@@ -349,16 +351,19 @@ def _testing(text):
     """For each simple command, whether it may run tests: by its own words, by what is piped to it or listed for its loop,
     or as the end of a loop that ran some."""
     # `loops` holds what was known where each open loop begins. `depth` counts the brackets that are open in a list, and
-    # `more` says that what comes next is words of the list again, not a command in it.
+    # `more` says that what comes next is words of the list again, not a command in it. `array` says that of x=( ).
     found, files, variables, loops = [], set(), set(), []
-    fed = listing = handed = ran = more = False
+    fed = listing = handed = ran = more = array = False
     depth = 0
     for marked, targets, after in _literal(text):
         words = [w.translate(_UNSIGNED) for w in marked + targets]
         words = words[:len(marked)] + [t for t in words[len(marked):] if "$(" in t or "`" in t]
         words = ["for", "", "in"] * more + words
         start, named = opening(words), _names_test(words)
-        command, ends, lists = words[start:], words[:1] == ["done"], words[start:start + 1] in (["for"], ["select"])
+        ends = words[:1] == ["done"]
+        # What follows `done` is where the loop reads from.
+        command = [] if ends or array else words[start:]
+        lists = command[:1] in (["for"], ["select"])
         # A list can go on in commands of its own, as in: for f in $(ls tests); do
         inside = listing and "do" not in words[:start]
         listing = lists or inside
@@ -375,8 +380,9 @@ def _testing(text):
                 files = files - variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
         fills = any("$(" in w or "`" in w for w in words)
-        runs = (fed and _runs_piped(command) or handed and _starts(command, files)
-                or named and (fills or not lists) and not _only_talks(words))
+        # A command gets a loop's file from a variable, or reads its name.
+        runs = ((fed or handed) and _runs_piped(command) or handed and "$" in "".join(command) and _starts(command, files)
+                or named and (fills or not lists and command[:1] != ["test"]) and not _only_talks(words))
         looks = bool(marked[start:]) and _reads(marked[start:], targets) and not fills
         # A loop's result is that of its `done`, and its list is no part of it.
         ran = ran or runs and not looks and not lists
@@ -387,6 +393,7 @@ def _testing(text):
             handed, ran = around or listing and handed, earlier or ran
         depth += (after == "(") - (after == ")")
         more = listing and depth == 0 and after == ")"
+        array = after == "(" and "".join(words[-1:]).endswith("=")
         fed = after in ("|", "(", ")") and (fed or named)
     return found
 
