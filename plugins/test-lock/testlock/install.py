@@ -45,6 +45,8 @@ def arguments(parser):
                         help="glob of files that setup builds and the tests must not change")
     parser.add_argument("--junit", action="append", default=[], help="glob of the JUnit reports the test command writes")
     parser.add_argument("--min-score", type=share, help="share of the breaks the tests must catch, above 0 and up to 1")
+    parser.add_argument("--stop-after", type=float, metavar="MINUTES",
+                        help="stop the audit once this time has passed; run the same command again to go on")
     parser.add_argument("--watch", action="append", default=[], type=limit,
                         help="scheduled workflow file and the hours it may be silent, as nightly.yml=36")
 

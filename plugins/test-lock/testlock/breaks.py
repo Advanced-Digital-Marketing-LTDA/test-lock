@@ -300,7 +300,11 @@ class Copy:
         self.box = tempfile.TemporaryDirectory(prefix="test-lock-audit-")
         self.root = os.path.join(os.path.realpath(self.box.name), "repo")
         self.command, self.junit, self.product, self.listed, self.argv = command, junit, product, listed, argv
-        self.seconds, self.runs, self.broken_now = None, 0, set()
+        self.seconds, self.runs, self.broken_now, self.removed = None, 0, set(), set()
+        # `memo(run, work)` may hand back what an equal run showed before. `focus(copy, tests)` may keep the test files
+        # that these tests do not need out of the copy while their breaks are told apart.
+        self.memo = lambda run, work: work()
+        self.focus = lambda copy, tests: contextlib.nullcontext()
         subprocess.run(["git", "clone", "-q", "--no-hardlinks", root, self.root], check=True, capture_output=True)
         # Without a remote, nothing a test pushes can reach the original.
         git(self.root, "remote", "remove", "origin")
@@ -319,13 +323,22 @@ class Copy:
     def put(self, path, text):
         target = Path(self.root, path)
         if text is None:
+            self.removed.add(path)
             target.unlink(missing_ok=True)
         else:
+            self.removed.discard(path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, newline="")
 
     def run(self, breaks=()):
         """({test: status}, what the reports leave open, exit code, end of the output) with these breaks in the code."""
+        # The first run sets the time limit of the others, so it is always made.
+        if self.seconds is None:
+            return self._run(breaks)
+        made = [sorted(self.removed), [[b.path, b.start, b.end, b.text] for b in breaks]]
+        return self.memo(made, lambda: self._run(breaks))
+
+    def _run(self, breaks):
         chosen = {}
         for b in breaks:
             chosen.setdefault(b.path, []).append(b)
@@ -382,10 +395,11 @@ class Copy:
         if len(breaks) == 1:
             return failed, list(breaks)
         unusable, middle = [], len(breaks) // 2
-        for half in (breaks[:middle], breaks[middle:]):
-            more, stopping = self.reactions(half, lost, bad)
-            failed |= more
-            unusable += stopping
+        with self.focus(self, lost):
+            for half in (breaks[:middle], breaks[middle:]):
+                more, stopping = self.reactions(half, lost, bad)
+                failed |= more
+                unusable += stopping
         return failed, unusable
 
 

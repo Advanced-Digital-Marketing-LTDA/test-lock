@@ -57,6 +57,8 @@ def main(argv=None):
     auditing.add_argument("--test", help="command that runs every test, when the repository has no config")
     auditing.add_argument("--junit", action="append", default=[], help="glob of the JUnit reports the test command writes")
     auditing.add_argument("--judge", action="append", default=[], help="glob of another file that decides what passes")
+    auditing.add_argument("--stop-after", type=float, metavar="MINUTES",
+                          help="stop the audit once this time has passed; run the same command again to go on")
     either = auditing.add_mutually_exclusive_group()
     either.add_argument("--open", action="store_true", help="list the bad tests in a pull request that unlocks them")
     either.add_argument("--relock", action="store_true", help="lock the files again whose listed tests are all fixed")
@@ -80,10 +82,14 @@ def main(argv=None):
         for problem in summary["problems"]:
             print(f"  {problem['kind']}: {problem['id']}", file=sys.stderr)
         return 0 if summary["verdict"] in ("PASS", "N/A") else 1
-    if args.command == "install":
-        return install.run(args, hooks.state_dir(), hooks.load("kept"))
-    if args.command == "audit":
-        return audit.main(args, hooks.state_dir(), hooks.load("kept"))
+    if args.command in ("install", "audit"):
+        run = install.run if args.command == "install" else audit.main
+        try:
+            return run(args, hooks.state_dir(), hooks.load("kept"))
+        except audit.Paused:
+            print("test-lock: the audit is not finished. Its results so far are saved. Run the same command again to go on.",
+                  file=sys.stderr)
+            return 3
     root = git(".", "rev-parse", "--show-toplevel").strip()
     if args.command == "ci":
         folder = within(args.evidence, scratch()) if args.evidence else None
