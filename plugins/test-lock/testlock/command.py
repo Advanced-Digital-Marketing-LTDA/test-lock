@@ -52,6 +52,7 @@ _QUOTED = str.maketrans("${();<>|&", "\ue000\ue001\ue002\ue003\ue004\ue005\ue006
 _UNQUOTED = {mark: sign for sign, mark in _QUOTED.items()}
 _FILLED = {ord(c): _QUOTED[ord(c)] for c in "${"}
 _SIGNS = {sign: mark for sign, mark in _QUOTED.items() if sign not in _FILLED}
+_UNSIGNED = {mark: sign for sign, mark in _SIGNS.items()}
 _ANGLES = {ord(c): _QUOTED[ord(c)] for c in "<>"}
 # Programs that hand their words to a shell, which acts on the signs in them.
 _READ_AGAIN = {"eval", "parallel", "sem", "ssh", "tmux", "watch"}
@@ -172,12 +173,16 @@ def _settled(command):
     return _APART.sub(lambda m: m[0].translate(_ANGLES) if m["kept"] else m[0], command)
 
 
+def _literal(command):
+    """The segments of a command, with stand-ins for the signs that are text and for $ and { in single quotes."""
+    return _marked(_APART.sub(lambda m: m[0].translate(_FILLED) if m[0].startswith("'") else m[0], command))
+
+
 def _reading(command):
     """For each simple command, whether it can only read."""
     if UNSETTLED.search(_settled(command)):
         return [False for _ in segments(command)]
-    marked = _APART.sub(lambda m: m[0].translate(_FILLED) if m[0].startswith("'") else m[0], command)
-    return [_reads(words, targets) if words else not targets for words, targets, _ in _marked(marked)]
+    return [_reads(words, targets) if words else not targets for words, targets, _ in _literal(command)]
 
 
 def reads_only(command):
@@ -202,10 +207,19 @@ _HANDS_HERE = {"rebase": re.compile(r"-\w*x"), "clone": re.compile(r"-\w*[uc]|--
 _HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|DIFF|CONFIG_\w+)=")
 
 
+# Folders of the system's own programs. A script anywhere else can carry the name of one of them.
+_SYSTEM = re.compile(r"^/(?:usr/(?:local/)?|opt/homebrew/)?s?bin/")
+
+
+def _known(word):
+    """The name of a program that is called by its name or from a system folder, and any other path as it is."""
+    return _SYSTEM.sub("", word)
+
+
 def _only_talks(words):
     """True for a program that prints, fetches, sends or keeps history, unless this call hands it a command to run."""
     start = opening(words)
-    program, args = os.path.basename(words[start]) if words[start:] else "", words[start + 1:]
+    program, args = _known(words[start]) if words[start:] else "", words[start + 1:]
     if any("$(" in w or "`" in w for w in words) or any(_HANDS.match(w) for w in args):
         return False
     if any(_HELPER.match(w) and TEST_WORD.search(w) for w in words[:start]):
@@ -232,11 +246,14 @@ def _names_test(words):
     return bool(TEST_WORD.search(_FOLDER.sub(lambda m: m[0] if TEST_WORD.fullmatch(m[1]) else "", " ".join(words))))
 
 
-# Programs that run what they are piped when a lone - or nothing but options follows them.
+# Programs that run what they are piped when one of _STDIN or nothing but options follows them.
 INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "php"}
+_STDIN = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 # Programs that start another one with the names they are piped, and their options that take the next word.
+# A short one can follow others in the same word, and a long one can be cut short.
 HANDERS = {"xargs", "parallel"}
-_TAKES_NEXT = re.compile(r"-[adEIjLnPs]")
+_TAKES_NEXT = re.compile(r"-[0oprtx]*[adEIjLnPs]")
+_TAKE_NEXT = ("--arg-file", "--delimiter", "--max-args", "--max-chars", "--max-procs", "--process-slot-var")
 # Programs that start the one named after their own options, and leave it what they are piped.
 WRAPPERS = {"chroot", "doas", "env", "exec", "flock", "ionice", "nice", "nohup", "setsid", "stdbuf", "sudo", "taskset",
             "timeout", "unbuffer"}
@@ -247,11 +264,18 @@ _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
 
 
-def _starts(words):
-    """True when a command may start a program whose name it gets, such as a test file."""
-    # Here a variable is the name of a file, so it gives no option.
-    named = [w.translate(_QUOTED) for w in words]
-    return bool(words) and not (os.path.basename(words[0]) in _STARTS_NOTHING or _reads(named, ()) or _only_talks(words))
+def _takes_next(option):
+    """True when an option of xargs takes the next word as its value."""
+    return bool(_TAKES_NEXT.fullmatch(option)) or len(option) > 2 and any(name.startswith(option) for name in _TAKE_NEXT)
+
+
+def _starts(words, files=()):
+    """True when a command may start a program whose name it gets, such as a test file. `files` are the variables that hold one."""
+    # A file's name gives no option, and neither does {}. Any other variable can.
+    named = [re.sub(r"\$\{?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], w).translate(_SIGNS)
+             for w in words]
+    program = [_known(w) for w in named[:1]]
+    return bool(words) and not (program[0] in _STARTS_NOTHING or _reads(program + named[1:], ()) or _only_talks(words))
 
 
 def _handed(words):
@@ -270,33 +294,43 @@ def _runs_piped(words):
     program, args = os.path.basename("".join(words[:1])), words[1:]
     if program in HANDERS:
         while args and args[0].startswith("-"):
-            args = args[2 if _TAKES_NEXT.fullmatch(args[0]) else 1:]
+            args = args[2 if _takes_next(args[0]) else 1:]
         return _starts(args)
     if program in WRAPPERS:
         # An option can take the next word, and env -S takes a whole command as one, so the program may be any of them.
         args = " ".join(args).split()
         # What follows a program that starts nothing is no program, unless that one is the value of an option.
         end = next((i for i, (before, w) in enumerate(zip([""] + args, args))
-                    if os.path.basename(w) in _KNOWN and not before.startswith("-")), None)
+                    if _known(w) in _KNOWN and not before.startswith("-")), None)
         return any(_runs_piped(args[i:]) for i, w in enumerate(args[:end]) if os.path.basename(w) not in WRAPPERS)
-    return program in SHELLS or program in INTERPRETERS and ("-" in args or all(w.startswith("-") for w in args))
+    return program in SHELLS or program in INTERPRETERS and (bool(_STDIN & set(args)) or all(w.startswith("-") for w in args))
 
 
-def _testing(parsed):
-    """For each simple command, whether it may run tests: by its own words, or by what is piped to it or to its loop."""
-    found, fed, loops, ran = [], False, 0, False
-    for words, targets, after in parsed:
-        words = words + [t for t in targets if "$(" in t or "`" in t]
-        start = opening(words)
-        command, ends = words[start:], words[:1] == ["done"]
-        if fed or loops:
-            loops += sum(w in _LOOPS for w in words[:start + 1])
-        starts = loops > 0 and _starts(command)
-        ran = loops > 0 and (ran or starts)
-        # The result of a loop is the result of its `done`.
-        found.append(fed and _runs_piped(command) or starts or ran and ends or _names_test(words) and not _only_talks(words))
+def _testing(text):
+    """For each simple command, whether it may run tests: by its own words, by what is piped to it or listed for its loop,
+    or as the end of a loop that ran some."""
+    found, files, fed, listing, handed, ran, loops = [], set(), False, False, False, False, 0
+    for marked, targets, after in _literal(text):
+        words = [w.translate(_UNSIGNED) for w in marked + targets]
+        words = words[:len(marked)] + [t for t in words[len(marked):] if "$(" in t or "`" in t]
+        start, named = opening(words), _names_test(words)
+        command, ends, lists = words[start:], words[:1] == ["done"], words[start:start + 1] in (["for"], ["select"])
+        # A list can go on in commands of its own, as in: for f in $(ls tests); do
+        listing = lists or listing and "do" not in words[:start]
+        begins = sum(w in _LOOPS for w in words[:start + 1])
+        loops += begins
+        handed = handed or begins > 0 and fed or listing and named
+        if begins and (lists or command[:1] == ["read"]):
+            files.update(command[1:2] if lists else command[1:])
+        runs = (fed and _runs_piped(command) or handed and _starts(command, files)
+                or named and not lists and not _only_talks(words))
+        # A loop's result is that of its `done`. Looking into a test file is no run, unless the look fills in a command.
+        looks = bool(command) and _reads(marked[start:], targets) and not any("$(" in w or "`" in w for w in words)
+        ran = ran or runs and not looks
+        found.append(runs or ran and ends)
         loops = max(0, loops - ends)
-        fed = after in ("|", "(", ")") and (fed or _names_test(words))
+        handed, ran = handed and loops > 0, ran and loops > 0
+        fed = after in ("|", "(", ")") and (fed or named)
     return found
 
 
@@ -307,7 +341,7 @@ def starts_tests(command):
         parts = [words for words, _, _ in segments(command)]
         return bool(re.search(r"\$\(|`", command)) or any(
             words[opening(words):] and not _only_talks(words) and not _reads(words[opening(words):], ()) for words in parts)
-    return any(tests and not reads for tests, reads in zip(_testing(segments(command)), _reading(command)))
+    return any(tests and not reads for tests, reads in zip(_testing(command), _reading(command)))
 
 
 def _after(parsed, index):
@@ -361,7 +395,7 @@ def check_command(command, test_command=""):
     found = []
     short = command if len(command) < 80 else command[:77] + "..."
     parsed = segments(command)
-    reading, testing = _reading(command), _testing(parsed)
+    reading, testing = _reading(command), _testing(command)
     for index, (words, _, _) in enumerate(parsed):
         if reading[index]:
             continue
