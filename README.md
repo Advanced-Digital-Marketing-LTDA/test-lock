@@ -16,6 +16,8 @@ In Claude Code:
 
 Ask Claude to "set up test-lock in this repository". Setup first audits the tests that already exist and locks nothing until each bad one is fixed or kept. Then it commits `.test-lock/`, a GitHub check, deny rules, a sandbox setting and CODEOWNERS. The hooks act only in repositories that have `.test-lock/config.json`.
 
+The GitHub checks look up the latest release of this repository on every run, so publishing a release updates every locked repository.
+
 Then, in Settings > Rules > Rulesets for the main branch: require a pull request, require review from code owners, and require the status checks `test-lock`, `test-lock base tests`, `test-lock merge tests`, `test-lock mutation`, `test-lock summary` and your test checks. Also turn on "Require branches to be up to date before merging", so a moved base runs the checks again. The hooks warn early; these checks decide. In a public repository, also allow `pull_request_target` for `.github/workflows/test-lock.yml` (and `test-lock-cases.yml`, if you added private cases) in an [Actions event policy](https://docs.github.com/actions/how-tos/administer/control-workflow-execution); GitHub blocks it by default.
 
 ## Audit existing tests
@@ -48,7 +50,7 @@ You can add an approved `rule: R-<id>` comment to a locked test at any time.
 | A model review of each edit for copied logic, tautologies and mocks of the thing under test | Claude Code and Cowork, in every repository |
 | Rules as a skill | Everywhere plugins load, including claude.ai chat |
 | Git pre-push: change check, full tests, mutation tests | Any clone, after `python3 .test-lock/run.py guard` |
-| GitHub check: change check, run from the commit of this repository pinned at setup; refuses edits to the workflows | Every pull request |
+| GitHub check: change check, run from the latest release of this repository; refuses edits to the workflows | Every pull request |
 | GitHub jobs: the base branch's tests, saved cases, snapshots and test settings run against the change and against the merge result | Every pull request |
 | GitHub job: mutation tests on the changed code, and rewritten tests compared with the old ones | Every pull request |
 | GitHub job: private acceptance cases from another repository, showing only pass or fail | Every pull request, if set up |
