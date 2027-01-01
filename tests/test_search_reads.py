@@ -58,10 +58,13 @@ RUNS = ["xargs {s}", "xargs -0 {s}", "xargs -n 1 {s}", "xargs -I % {s} %", "sort
         "while read f; do for g in {n}; do {s} $f; done; done",
         "while read f; do until {s} $f; do echo {n}; done; done"]
 STARTERS = ["bash", "node", "npx tsx", "python3", "./{n}.sh"]
-TAKES = ["python3 -", "python", "node", "bash", "ruby", "perl", "php"]
+TAKES = ["python3 -", "python3 - {n}", "python", "node", "bash", "ruby", "perl", "php", "xargs bash"]
+# What can stand in front of the program that is piped to.
+WRAPS = ["env", "env -i A={n}", "sudo -u {n}", "nohup", "timeout {k}", "nice -n {k}", "stdbuf -oL", "setsid", "exec", "sudo env"]
 SHOWS = ["xargs", "xargs -n 1 basename", "xargs rg {n}", "xargs -I % awk '{{print $1}}' %", "xargs sed -n {k}p", "sort | uniq",
          "while read f; do echo \"$f\"; done", "while read f; do sed -n {k}p \"$f\"; done", "python3 -c 'print({k})'",
-         "while read f; do echo $f; done; make {n}", "while read f; do for g in {n}; do echo $f; done; done"]
+         "while read f; do echo $f; done; make {n}", "while read f; do for g in {n}; do echo $f; done; done",
+         "env LC_ALL=C sort", "sudo tee {n}", "timeout {k} cat", "nice -n {k} wc -l"]
 ENDS = st.sampled_from(["{} | tail", "{} || true", "{}; echo {k}"])
 
 
@@ -76,5 +79,7 @@ def test_a_test_file_that_is_piped_on_counts_only_when_something_runs_it(find, e
             assert hidden(run.replace("{s}", starter))
     for take in TAKES:
         assert hidden(take)
+        for wrap in WRAPS:
+            assert hidden(f"{wrap} {take}")
     for show in SHOWS:
         assert not hidden(show)

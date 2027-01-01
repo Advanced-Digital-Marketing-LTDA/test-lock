@@ -213,11 +213,14 @@ def _names_test(words):
     return bool(TEST_WORD.search(_FOLDER.sub(lambda m: m[0] if TEST_WORD.fullmatch(m[1]) else "", " ".join(words))))
 
 
-# Programs that run what they are piped when nothing but options follows them.
+# Programs that run what they are piped when a lone - or nothing but options follows them.
 INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "php"}
 # Programs that start another one with the names they are piped, and their options that take the next word.
 HANDERS = {"xargs", "parallel"}
 _TAKES_NEXT = re.compile(r"-[adEIjLnPs]")
+# Programs that start the one named after their own options, and leave it what they are piped.
+WRAPPERS = {"chroot", "doas", "env", "exec", "flock", "ionice", "nice", "nohup", "setsid", "stdbuf", "sudo", "taskset",
+            "timeout", "unbuffer"}
 # Programs that start nothing, whatever name they are given.
 _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for", "md5sum", "mv", "printf", "read",
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
@@ -238,7 +241,11 @@ def _runs_piped(words):
         while args and args[0].startswith("-"):
             args = args[2 if _TAKES_NEXT.fullmatch(args[0]) else 1:]
         return _starts(args)
-    return program in SHELLS or program in INTERPRETERS and all(w.startswith("-") for w in args)
+    if program in WRAPPERS:
+        # An option can take the next word, and env -S takes a whole command as one, so the program may be any of them.
+        args = " ".join(args).split()
+        return any(_runs_piped(args[i:]) for i, w in enumerate(args) if os.path.basename(w) not in WRAPPERS)
+    return program in SHELLS or program in INTERPRETERS and ("-" in args or all(w.startswith("-") for w in args))
 
 
 def _testing(parsed):
