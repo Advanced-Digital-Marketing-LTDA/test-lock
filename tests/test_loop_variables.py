@@ -2,7 +2,7 @@
 from hypothesis import given
 from hypothesis import strategies as st
 from strategies import names
-from testlock.command import check_command
+from testlock.command import check_command, starts_tests
 
 files = st.builds("{}/{}.test.{}".format, names, names, st.sampled_from(["ts", "js", "sh"]))
 # {r} is a program that reads what the variable v names, unless v gives it an option that starts something.
@@ -32,6 +32,15 @@ def test_what_stands_next_to_a_run_or_a_list_of_files_is_no_run(path, name):
     for apart in (f"for i in {name}\ndo\nls {path} | sort\nmake {name}\ndone", f"for f in {path}; do bash $f; done; for i in {name}; do make $i; done",
                   f"for f in {path}; do bash $f && echo $f"):
         assert not hidden(apart), apart
+
+
+@given(path=files, name=names)
+def test_a_run_that_makes_a_loops_list_counts_and_a_plain_list_does_not(path, name):
+    # rule: R-read-1
+    for lists, runs in (("\"$(./{f})\"", True), ("`./{f}`", True), ("{n} \"$(bash {f} {n})\"", True), ("$(bash {f})", True), ("{f}", False), ("./{f} {n}", False)):
+        for loop in ("for f in {}; do echo $f; done", "select f in {}; do echo $f; done"):
+            command = loop.format(lists.format(f=path, n=name))
+            assert starts_tests(command) == runs, command
 
 
 @given(path=files, name=names)

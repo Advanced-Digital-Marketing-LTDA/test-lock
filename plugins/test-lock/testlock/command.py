@@ -343,11 +343,13 @@ def _testing(text):
         handed = handed or begins > 0 and fed or listing and named
         if begins and (lists or command[:1] == ["read"]):
             files.update(command[1:2] if lists else command[1:])
+        # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
+        fills = any("$(" in w or "`" in w for w in words)
         runs = (fed and _runs_piped(command) or handed and _starts(command, files)
-                or named and not lists and not _only_talks(words))
-        # A loop's result is that of its `done`. Looking into a test file is no run, unless the look fills in a command.
-        looks = bool(command) and _reads(marked[start:], targets) and not any("$(" in w or "`" in w for w in words)
-        ran = ran or runs and not looks
+                or named and (fills or not lists) and not _only_talks(words))
+        looks = bool(command) and _reads(marked[start:], targets) and not fills
+        # A loop's result is that of its `done`, and its list is no part of it.
+        ran = ran or runs and not looks and not lists
         found.append(runs or ran and ends)
         loops = max(0, loops - ends)
         handed, ran = handed and loops > 0, ran and loops > 0
