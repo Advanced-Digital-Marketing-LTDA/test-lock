@@ -363,7 +363,8 @@ def _testing(text):
         inside = listing and "do" not in words[:start]
         listing = lists or inside
         begins = 0 if more else sum(w in _LOOPS for w in words[:start + 1])
-        loops += [(handed, inside, depth, variables)] * begins
+        loops += [(handed, ran, inside, depth, variables)] * begins
+        ran = ran and not begins
         handed = handed or begins > 0 and fed or listing and named
         if begins and (lists or command[:1] == ["read"]):
             variables = set(command[1:2] if lists else _filled(command[1:]))
@@ -382,9 +383,8 @@ def _testing(text):
         found.append(runs or ran and ends)
         if ends and loops:
             # A loop in another one's list hands its files on.
-            around, listing, depth, variables = loops.pop()
-            handed = around or listing and handed
-        ran = ran and bool(loops)
+            around, earlier, listing, depth, variables = loops.pop()
+            handed, ran = around or listing and handed, earlier or ran
         depth += (after == "(") - (after == ")")
         more = listing and depth == 0 and after == ")"
         fed = after in ("|", "(", ")") and (fed or named)

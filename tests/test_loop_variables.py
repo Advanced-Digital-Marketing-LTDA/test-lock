@@ -22,8 +22,12 @@ OPTIONS = ["$words", "{f} ${{words}}", "\"$@\"", "-delete", "{f} -delete", "{{-d
            "$(for w in {f}; do echo $w; done) cat $words"]
 
 
+def refused(command):
+    return 13 in {v.rule for v in check_command(command)}
+
+
 def hidden(command):
-    return 13 in {v.rule for v in check_command(f"{command} | tail")}
+    return refused(f"{command} | tail")
 
 
 @pytest.mark.parametrize("reader", READERS)
@@ -62,6 +66,16 @@ def test_a_command_gets_the_files_of_the_loops_around_it_only(path, name):
         # A loop in another one's list hands its files on.
         command = f"for g in $({inner.format('echo $f')}); do bash $g; done"
         assert hidden(command) == runs, command
+
+
+@given(path=files, name=names)
+def test_a_loops_result_holds_the_runs_in_it_and_no_earlier_ones(path, name):
+    # rule: R-read-1
+    look, run = f"cat {name}", f"bash {path}"
+    for before, inside in ((look, look), (run, look), (look, run), (run, run)):
+        inner = f"for j in {name}; do {inside}; done"
+        assert refused(f"for i in {name}; do {before}; {inner} | tail; done") == (inside == run), (before, inside)
+        assert hidden(f"for i in {name}; do {before}; {inner}; done") == (run in (before, inside)), (before, inside)
 
 
 @given(path=files, name=names)
