@@ -9,7 +9,7 @@ from functools import cached_property
 
 from .catalog import Violation
 from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks, same_frame
-from .command import segments
+from .command import HANDERS, WRAPPERS, opening, segments
 from .code import kind_of, language, units
 from .paths import category
 
@@ -77,6 +77,9 @@ SWITCHES = ("--", "--posix", "--login", "--verbose", "--quiet", "--strict", "--e
 SHORT_SWITCHES = {**dict.fromkeys(("sh", "bash", "dash", "zsh"), ("-e", "-u", "-x")),
                   **dict.fromkeys(("python", "python3"), ("-m", "-u"))}
 
+# Options of WRAPPERS and HANDERS whose value is a word, as in `sudo -u ci`. A number needs no option to be known.
+TAKES_WORD = re.compile(r"(?:-[ugsId]|--user|--group|--signal)$")
+
 
 def _named(command, folder=""):
     """For each simple command, one (word, path patterns) for each word, seen from the folder it runs in.
@@ -114,18 +117,26 @@ def command_files(config, tracked):
     return tuple(sorted(found))
 
 
+def _plain(words, takes_word=re.compile("-")):
+    """The words that are no option and not the value of an option that takes one. Without a pattern any option may."""
+    return [w for before, w in zip(["", *words], words) if not (w.startswith("-") or takes_word.match(before))]
+
+
 def _hands_code(words):
     """True when the word after these is code that a shell or python runs, as after `sh -c`, or the input of that code."""
     start = max((i for i, w in enumerate(words) if os.path.basename(w) in SHORT_SWITCHES), default=None)
     if start is None:
         return False
+    # Behind any other program the name of a shell is an argument, as in `pytest -k sh`.
+    ahead = words[opening(words):start]
+    if any(os.path.basename(w) not in WRAPPERS | HANDERS and not re.match(r"\w+=|\d", w) for w in _plain(ahead, TAKES_WORD)):
+        return False
     options = words[start + 1:]
     # After -m the options are the module's own.
     if os.path.basename(words[start]).startswith("python") and any(re.match(r"-\w*m", w) for w in options):
         return False
-    # A word between the options can only be the value of the one before it. Any other is a script with options of its own.
-    only_options = all(w.startswith("-") or before.startswith("-") for before, w in zip(["", *options], options))
-    return only_options and any(re.fullmatch(r"-\w*c", w) for w in options)
+    # A plain word is a script with options of its own.
+    return not _plain(options) and any(re.fullmatch(r"-\w*c", w) for w in options)
 
 
 def _scripts(named, tracked):
