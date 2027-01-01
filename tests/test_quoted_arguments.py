@@ -8,7 +8,7 @@ phrases = st.lists(names, min_size=2, max_size=4).map(" ".join)
 quotes = st.sampled_from(["'{}'", '"{}"'])
 # {q} is an argument and {s} the script that the command runs.
 ARGUMENTS = ["pytest -k {q} {s}", "pytest {q} {s}", "pytest --deselect={q} {s}", "FLAGS={q} pytest {s}", "sh -x {q} {s}",
-             "python3 -m pytest -c {q} {s}", "python3 tool -c {q} {s}", "pytest -k {q} -m {q} {s}", "make {q} && pytest {s}"]
+             "python3 -m pytest -c {q} {s}", "python3 -umpytest -c {q} {s}", "python3 tool -c {q} {s}", "pytest -k {q} -m {q} {s}", "make {q} && pytest {s}"]
 SHELLS = ["sh -c", "bash -lc", "bash -e -c", "bash -o pipefail -c", "zsh -c -e", "env A=1 dash -c", "timeout 5 /bin/sh -c"]
 PYTHONS = ["python -c", "python3 -u -c", "python3 -W error -c", "env python3 -Bc"]
 
@@ -28,6 +28,8 @@ def test_code_in_quotes_locks_its_own_scripts_and_not_its_input(words, script, s
     for shell in SHELLS:
         for code in (f"pytest {script}", f'pytest -k "{words}" {script}'):
             assert command_files({"test_command": f"{shell} '{code}' {source}"}, {script, source}) == (script,)
+        # Code of one word is a script itself.
+        assert command_files({"test_command": f"{shell} {script} '{words}' {source}"}, {script, source}) == (script,)
     for python in PYTHONS:
         assert command_files({"test_command": f"{python} '{words}' {source}"}, {source}) == ()
 

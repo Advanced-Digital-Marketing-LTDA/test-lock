@@ -47,8 +47,10 @@ def test_a_fetch_ends_the_refusals_for_merged_work_and_for_no_other(lang, name, 
         git(root, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
         git(root, "update-ref", "refs/remotes/origin/main", old)
         work = f"echo {bound} > {product_path(lang, name)}"
-        assert asks(root, work) and not asks(root, which)
+        assert asks(root, work)
+        assert not asks(root, which)
         git(root, *which.split()[1:])
         assert not asks(root, work)
         git(root, "rm", "-rq", ".test-lock/rules")
-        assert asks(root, work) and not asks(root, which)
+        assert asks(root, work)
+        assert not asks(root, which)
