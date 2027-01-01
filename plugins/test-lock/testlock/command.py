@@ -2,6 +2,7 @@
 import os
 import re
 import shlex
+from itertools import dropwhile
 
 from .catalog import Violation
 
@@ -286,6 +287,15 @@ def _ahead(args):
                  if _known(w) in _KNOWN and not before.startswith("-")), len(args))
 
 
+def _code(args):
+    """The command line in the arguments of a shell, which is the word after -c."""
+    while args and args[0].startswith("-"):
+        if re.fullmatch(r"-\w*c", args[0]):
+            return "".join(args[1:2])
+        args = args[2 if args[0] in ("-o", "-O") else 1:]
+    return ""
+
+
 def _handed(words):
     """The command line that a command hands to a shell here, or that holds signs which a shell elsewhere acts on.
 
@@ -299,15 +309,9 @@ def _handed(words):
         return ""
     program, args, runs = os.path.basename(words[at]), words[at + 1:], wrapped or at == 0
     if program in SHELLS:
-        while args and args[0].startswith("-"):
-            if re.fullmatch(r"-\w*c", args[0]):
-                return args[1] if runs and args[1:] else ""
-            args = args[2 if args[0] in ("-o", "-O") else 1:]
-        return ""
+        return _code(args) if runs else ""
     if runs and program != "ssh":
-        while args and (args[0].startswith("-") or args[0].isdigit()):
-            args = args[1:]
-        return " ".join(args)
+        return " ".join(dropwhile(lambda w: w.startswith("-") or w.isdigit(), args))
     if not any(ord(c) in _SIGNS for w in args for c in w):
         return ""
     return " ".join(shlex.quote(w) if re.search(r"""[\s'"\\]""", w) else w for w in args)
