@@ -58,7 +58,7 @@ RUNS = ["xargs {s}", "xargs -0 {s}", "xargs -n 1 {s}", "xargs -I % {s} %", "sort
         "while read f; do for g in {n}; do {s} $f; done; done",
         "while read f; do until {s} $f; do echo {n}; done; done"]
 STARTERS = ["bash", "node", "npx tsx", "python3", "./{n}.sh"]
-TAKES = ["python3 -", "python3 - {n}", "python", "node", "bash", "ruby", "perl", "php", "xargs bash"]
+TAKES = ["python3 -", "python3 - {n}", "python3 -u", "python", "node", "bash", "ruby", "perl", "php", "xargs bash"]
 # What can stand in front of the program that is piped to.
 WRAPS = ["env", "env -i A={n}", "sudo -u {n}", "nohup", "timeout {k}", "nice -n {k}", "stdbuf -oL", "setsid", "exec", "sudo env"]
 SHOWS = ["xargs", "xargs -n 1 basename", "xargs rg {n}", "xargs -I % awk '{{print $1}}' %", "xargs sed -n {k}p", "sort | uniq",
