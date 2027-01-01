@@ -3,12 +3,15 @@
 Every test ends as bad, needing a citation, kept by the owner, clean or not judged. Bad tests and tests that could not
 be judged make the audit fail."""
 import ast
+import contextlib
+import functools
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -25,6 +28,10 @@ from .review import review
 STATES = ("bad", "needs a citation", "kept", "clean", "not judged")
 # The fix that a rule usually asks for. The model review names its own.
 FIX = {21: "merge", 31: "delete"}
+
+
+class Paused(Exception):
+    """The time for one job ran out. The saved results let the next job go on from here."""
 
 
 @dataclass(frozen=True)
@@ -135,17 +142,30 @@ class Source:
 
 
 class Cache:
-    """Results kept under Claude's own protected folder, each by what it was worked out from."""
+    """Saved results, one file for each. After `stop_after` minutes it works out nothing more and raises Paused,
+    once it has saved at least one new result, so that every job gets further than the one before."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, stop_after=None):
         self.folder = Path(folder)
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.until = None if stop_after is None else time.monotonic() + 60 * stop_after
+        self.made, self.reused = set(), set()
 
     def get(self, key, work):
         path = self.folder / f"{digest(key)}.json"
-        if not path.exists():
-            path.write_text(json.dumps(work()))
-        return json.loads(path.read_text())
+        if path.exists():
+            if path.name not in self.made:
+                self.reused.add(path.name)
+            return json.loads(path.read_text())
+        if self.until is not None and self.made and time.monotonic() >= self.until:
+            raise Paused
+        text = json.dumps(work())
+        # Written whole or not at all, so that a job that is killed leaves no half of a result.
+        with tempfile.NamedTemporaryFile("w", dir=self.folder, delete=False) as part:
+            part.write(text)
+        os.replace(part.name, path)
+        self.made.add(path.name)
+        return json.loads(text)
 
 
 def tool_digest():
@@ -153,40 +173,75 @@ def tool_digest():
     return digest("".join(p.read_text() for p in sorted(Path(__file__).parent.glob("*.py"))))
 
 
-def narrower(source, command):
-    """A step that takes the test files nobody needs any more out of a copy, which makes its runs shorter.
-
-    A file goes only when no kept file and no command names it, and stays out only when the rest still passes."""
-    gone, stopped = set(), []
+def idler(source, command):
+    """A function from the tests still needed to the test files nobody else needs: none of them holds a needed test,
+    and no kept file and no command names it."""
+    holding = {t.path for t in source.tests.values()}
 
     def stem(path):
         return path.rsplit("/", 1)[-1].split(".")[0]
 
+    @functools.lru_cache(maxsize=None)
+    def naming(path):
+        return frozenset(q for q, text in source.texts.items() if q != path and re.search(rf"\b{re.escape(stem(path))}\b", text))
+
+    def idle(tests):
+        spare = {p for p in holding - {source.tests[i].path for i in tests}
+                 if language(p) in ("python", "js") and kind_of(p, source.texts[p], source.globs) == "test"}
+        while used := {p for p in spare if stem(p) in command or naming(p) - spare}:
+            spare -= used
+        return spare
+
+    return idle
+
+
+def without(copy, source, paths, tests):
+    """Take these test files out of the copy. They stay out only when the needed tests still pass."""
+    for path in paths:
+        copy.put(path, None)
+    statuses, _, _, _ = copy.run()
+    if all(statuses.get(i) == "passed" for i in tests):
+        return True
+    for path in paths:
+        copy.put(path, source.texts[path])
+    return False
+
+
+def narrower(source, command):
+    """A step that takes the test files nobody needs any more out of a copy, which makes its runs shorter."""
+    idle, stopped = idler(source, command), []
+
     def narrow(copy, left):
-        holding = {t.path for t in source.tests.values()}
-        needed = {source.tests[i].path for i in left}
-        idle = {p for p in holding - needed if language(p) in ("python", "js") and kind_of(p, source.texts[p], source.globs) == "test"}
-        while used := {p for p in idle if stem(p) in command or any(
-                re.search(rf"\b{re.escape(stem(p))}\b", text) for q, text in source.texts.items() if q not in idle and q != p)}:
-            idle -= used
-        if stopped or not idle - gone:
-            return
-        for path in idle - gone:
-            copy.put(path, None)
-        statuses, _, _, _ = copy.run()
-        if any(statuses.get(i) != "passed" for i in left):
-            for path in idle:
-                copy.put(path, source.texts[path])
+        spare = idle(left) - copy.removed
+        if spare and not stopped and not without(copy, source, spare, left):
             stopped.append(True)
-            return
-        gone.update(idle)
 
     return narrow
 
 
-def run_tests(source, command, junit):
+def focuser(source, command):
+    """`focus` for a copy: while the breaks that lost some tests are told apart, only the files those tests need run."""
+    idle = idler(source, command)
+
+    @contextlib.contextmanager
+    def focus(copy, tests):
+        # A test that fails before anything is broken says nothing about which files it needs.
+        spare = idle(tests) - copy.removed
+        if spare and not without(copy, source, spare, tests):
+            spare = set()
+        try:
+            yield
+        finally:
+            for path in spare:
+                copy.put(path, source.texts[path])
+
+    return focus
+
+
+def run_tests(source, command, junit, memo):
     """{statuses, problems, caught, reached, breakable, unusable, made} for the repository's tests."""
     copy = Copy(source.root, command, junit, source.product, source.listed)
+    copy.memo, copy.focus = memo, focuser(source, command)
     try:
         statuses, problems, code, output = copy.run()
         if not statuses:
@@ -240,7 +295,8 @@ def audit(source, command, junit, rule_ids, kept, cache, ask=None):
     report = Report()
     key = json.dumps([tool_digest(), command, junit, source.globs, source.proving, breaks.contents(source.root)], sort_keys=True)
     try:
-        ran, broken = cache.get(key, lambda: run_tests(source, command, junit)), None
+        ran, broken = cache.get(key, lambda: run_tests(
+            source, command, junit, lambda run, work: cache.get(json.dumps([key, *run]), work))), None
     except CannotJudge as error:
         ran, broken = None, str(error)
     blocks, own = product_blocks(source.product), source.packages()
@@ -361,7 +417,11 @@ def settings_for(args, root):
 def judge(args, root, state, kept, ask=None):
     """The audit for a command line. Whatever stops it as a whole is a reason to refuse, never a pass."""
     command, junit, globs, after = settings_for(args, root)
-    return audit(Source(root, globs, proving=after), command, junit, rules_of(root), kept, Cache(Path(state, "audit")), ask)
+    cache = Cache(Path(state, "audit"), getattr(args, "stop_after", None))
+    try:
+        return audit(Source(root, globs, proving=after), command, junit, rules_of(root), kept, cache, ask)
+    finally:
+        print(f"test-lock: {len(cache.made)} results worked out, {len(cache.reused)} taken from earlier runs.", file=sys.stderr)
 
 
 def main(args, state, kept):

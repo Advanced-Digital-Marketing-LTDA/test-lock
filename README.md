@@ -33,6 +33,8 @@ The audit works on a temporary copy and changes no test. It names each bad test 
 
 A test it can't judge makes it fail, with the reason. So does a run that gives no result, even in a repository without tests. A test that only lacks a rule citation is listed on its own and doesn't block. To keep a bad test, write `keep test-lock: <path> :: <test>` in your message to the agent. That ends when the test changes.
 
+The audit saves each run and each model review as it goes, and an audit run again on the same files does not repeat them. Where a job has a time limit, add `--stop-after <minutes>` to `audit` or `install`: it stops with exit code 3 once that time has passed, and the same command goes on from there.
+
 ### In a repository that is already locked
 
 1. Run `audit --open` in your own terminal, on the base branch. It opens a pull request that lists the bad tests and unlocks their files.
