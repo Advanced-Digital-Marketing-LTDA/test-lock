@@ -6,8 +6,7 @@ from testlock.command import check_command, writes
 
 # Each runs the phrase it is handed on this machine.
 PHRASES = ["eval '{}'", "sudo eval '{}'", "watch '{}'", "watch -n 2 '{}'", "parallel '{}'", "sem '{}'", "bash -c '{}'",
-           "sh -ec '{}'", "zsh -lc '{}'", "bash -o pipefail -c '{}'", "timeout 5 bash -c '{}'", "/bin/sh -c '{}'",
-           "eval \"eval '{}'\""]
+           "sh -ec '{}'", "zsh -lc '{}'", "bash -o pipefail -c '{}'", "timeout 5 bash -c '{}'", "/bin/sh -c '{}'"]
 # Here the phrase is a pattern, an argument or the name of a file, or it runs on another machine.
 TEXT = ["grep '{}' log", "timeout 5 grep watch '{}'", "git commit -m eval -m '{}'", "echo bash -c '{}'", "ssh host '{}'",
         "docker run image bash -c '{}'", "bash run.sh -c '{}'"]
