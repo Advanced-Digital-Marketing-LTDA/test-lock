@@ -114,6 +114,10 @@ def run(job, root, base, folder=None):
         if folder and offline:
             taken = {**evidence.environment(root, config), "committed": agreed}
             evidence.drop_reports(root, config)
+            if gone := evidence.missing(taken):
+                code, output = 1, f"test-lock: {CONFIG} lists tools that are not installed: {', '.join(gone)}"
+                print(output, file=sys.stderr)
+                break
         print(f"test-lock: running {config[name]}", file=sys.stderr, flush=True)
         command = (boxed(config[name], os.getuid(), os.getgid(), os.environ["HOME"], offline=True) if offline
                    else ["sh", "-c", config[name]])

@@ -9,7 +9,7 @@ from functools import cached_property
 
 from .catalog import Violation
 from .change import IN_COMMENTS, Change, Opened, check, frame, product_blocks, same_frame
-from .command import segments
+from .command import HANDERS, WRAPPERS, opening, segments
 from .code import kind_of, language, units
 from .paths import category
 
@@ -77,10 +77,13 @@ SWITCHES = ("--", "--posix", "--login", "--verbose", "--quiet", "--strict", "--e
 SHORT_SWITCHES = {**dict.fromkeys(("sh", "bash", "dash", "zsh"), ("-e", "-u", "-x")),
                   **dict.fromkeys(("python", "python3"), ("-m", "-u"))}
 
+# Options of WRAPPERS and HANDERS whose value is a word, as in `sudo -u ci`. A number needs no option to be known.
+TAKES_WORD = re.compile(r"(?:-[ugsId]|--user|--group|--signal)$")
+
 
 def _named(command, folder=""):
     """For each simple command, one (word, path patterns) for each word, seen from the folder it runs in.
-    A `sh -c` string is its own commands, and stands in its outer command as a script already found."""
+    A quoted word may hold commands, so it is read as its own commands too."""
     outer = []
     for words, _, separator in segments(command):
         if words[:1] == ["cd"] and len(words) > 1:
@@ -90,8 +93,6 @@ def _named(command, folder=""):
             for word in words:
                 if " " in word:
                     yield from _named(word, folder)
-                    named.append((word, None))
-                    continue
                 module = word.replace(".", "/")
                 forms = (word, word.split("=", 1)[-1], f"{module}.py", f"{module}/__main__.py")
                 named.append((word, [os.path.normpath(os.path.join(folder, form)) for form in forms]))
@@ -116,11 +117,34 @@ def command_files(config, tracked):
     return tuple(sorted(found))
 
 
+def _plain(words, takes_word=re.compile("-")):
+    """The words that are no option and not the value of an option that takes one. Without a pattern any option may."""
+    return [w for before, w in zip(["", *words], words) if not (w.startswith("-") or takes_word.match(before))]
+
+
+def _hands_code(words):
+    """True when the word after these is code that a shell or python runs, as after `sh -c`, or the input of that code."""
+    start = max((i for i, w in enumerate(words) if os.path.basename(w) in SHORT_SWITCHES), default=None)
+    if start is None:
+        return False
+    # Behind any other program the name of a shell is an argument, as in `pytest -k sh`.
+    ahead = words[opening(words):start]
+    if any(os.path.basename(w) not in WRAPPERS | HANDERS and not re.match(r"\w+=|\d", w) for w in _plain(ahead, TAKES_WORD)):
+        return False
+    options = words[start + 1:]
+    # After -m the options are the module's own.
+    if os.path.basename(words[start]).startswith("python") and any(re.match(r"-\w*m", w) for w in options):
+        return False
+    # A plain word is a script with options of its own.
+    return not _plain(options) and any(re.fullmatch(r"-\w*c", w) for w in options)
+
+
 def _scripts(named, tracked):
     found, held, loading, valued, short = set(), set(), False, False, ()
-    for word, patterns in named:
+    for i, (word, patterns) in enumerate(named):
         short = short or SHORT_SWITCHES.get(os.path.basename(word), ())
-        if patterns is None:
+        # The scripts in the code are found already, and what follows it is its input.
+        if " " in word and _hands_code([w for w, _ in named[:i]]):
             return found
         matched = {f for f in tracked if any(f == p or fnmatch(f, p) for p in patterns)}
         option, joined, _ = word.partition("=")

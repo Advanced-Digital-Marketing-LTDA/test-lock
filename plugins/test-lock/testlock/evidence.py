@@ -20,6 +20,8 @@ JOBS = ("tests", "merge-tests", "mutation")
 TESTING = ("tests", "merge-tests")
 LOCKFILES = ("Cargo.lock", "Gemfile.lock", "Pipfile.lock", "bun.lock", "composer.lock", "go.sum",
              "package-lock.json", "pnpm-lock.yaml", "poetry.lock", "requirements.txt", "uv.lock", "yarn.lock")
+# Stands in a record for the version of a tool that is not installed.
+MISSING = "missing"
 LOCK = Path(__file__).resolve().parent.parent
 
 
@@ -44,6 +46,15 @@ def first_line(command):
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()[0]
 
 
+def version(tool):
+    return first_line([tool, "--version"]) if shutil.which(tool) else MISSING
+
+
+def missing(taken):
+    """The tools that the config lists and this machine does not have."""
+    return [tool for tool, found in taken["tools"].items() if found == MISSING]
+
+
 def digests(root, paths):
     return {p: hashlib.sha256(Path(root, p).read_bytes()).hexdigest() for p in sorted(paths) if Path(root, p).is_file()}
 
@@ -63,7 +74,7 @@ def environment(root, config):
     run, so they cannot steer it."""
     tools ={"python": platform.python_version(), "os": platform.platform(), "git": first_line(["git", "--version"]),
              "test-lock": first_line(["git", "-C", str(LOCK), "rev-parse", "HEAD"]),
-             **{tool: first_line([tool, "--version"]) for tool in config.get("tools", [])}}
+             **{tool: version(tool) for tool in config.get("tools", [])}}
     return {"tools": tools, "lockfiles": digests(root, lockfiles(root)), "committed": committed(root),
             "built": artifacts(root, config.get("artifacts", []))}
 
