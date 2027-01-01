@@ -48,7 +48,7 @@ You can add an approved `rule: R-<id>` comment to a locked test at any time.
 | A model review of each edit for copied logic, tautologies and mocks of the thing under test | Claude Code and Cowork, in every repository |
 | Rules as a skill | Everywhere plugins load, including claude.ai chat |
 | Git pre-push: change check, full tests, mutation tests | Any clone, after `python3 .test-lock/run.py guard` |
-| GitHub check: change check, run from the commit of this repository pinned at setup; refuses edits to the workflows | Every pull request |
+| GitHub check: change check, run from the commit of this repository pinned at setup, or from its newest release; refuses edits to the workflows | Every pull request |
 | GitHub jobs: the base branch's tests, saved cases, snapshots and test settings run against the change and against the merge result | Every pull request |
 | GitHub job: mutation tests on the changed code, and rewritten tests compared with the old ones | Every pull request |
 | GitHub job: private acceptance cases from another repository, showing only pass or fail | Every pull request, if set up |

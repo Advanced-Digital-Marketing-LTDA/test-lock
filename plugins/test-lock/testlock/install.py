@@ -19,6 +19,16 @@ START, END = "<!-- test-lock:start -->", "<!-- test-lock:end -->"
 LOCKED_PATHS = [".test-lock/*.json", ".test-lock/run.py", ".test-lock/testlock/**", ".test-lock/templates/**",
                 ".github/**", ".claude/settings.json", ".claude/settings.local.json"]
 OWNED = ["/.test-lock/", "/.github/", "/.claude/", "/AGENTS.md"]
+RELEASES = "releases"
+# Every job looks this up itself. GitHub counts a skipped check as passed, and a job that waits for one that fails is skipped.
+NEWEST = """      - name: Find the newest test-lock release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api repos/Advanced-Digital-Marketing-LTDA/test-lock/releases/latest --jq .tag_name)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+"""
 
 
 def arguments(parser):
@@ -30,8 +40,8 @@ def arguments(parser):
     parser.add_argument("--setup", help="command that installs what the tests need on a GitHub runner")
     parser.add_argument("--judge", action="append", default=[], help="glob of another file that decides what passes")
     parser.add_argument("--owner", required=True, help="GitHub login that must approve lock and test changes")
-    parser.add_argument("--pin", required=True, type=commit,
-                        help="reviewed commit of the test-lock repository that the GitHub jobs run")
+    parser.add_argument("--pin", required=True, type=pinned,
+                        help="reviewed commit of the test-lock repository that the GitHub jobs run, or `releases` for its newest release")
     parser.add_argument("--cases", type=repository_commit,
                         help="private acceptance cases, as owner/repository@commit")
     parser.add_argument("--cases-command", help="command that runs the cases in $TEST_LOCK_CASES")
@@ -63,6 +73,10 @@ def commit(text):
     return text
 
 
+def pinned(text):
+    return text if text == RELEASES else commit(text)
+
+
 def repository_commit(text):
     name, _, sha = text.partition("@")
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", name):
@@ -89,6 +103,13 @@ def section(existing, text):
     if START in existing:
         return existing[:existing.index(START)] + block + existing[existing.index(END) + len(END):].lstrip("\n")
     return existing.rstrip("\n") + ("\n\n" if existing.strip() else "") + block
+
+
+def judged_by(workflow, pin):
+    """The workflow with the version of test-lock that its jobs run."""
+    if pin != RELEASES:
+        return workflow.replace("TEST_LOCK_COMMIT", pin)
+    return workflow.replace("    steps:\n", "    steps:\n" + NEWEST).replace("TEST_LOCK_COMMIT", "refs/tags/${{ steps.release.outputs.tag }}")
 
 
 def write(root, path, text):
@@ -123,14 +144,14 @@ def run(args, state, kept):
     shutil.copy(PLUGIN / "run.py", root / ".test-lock" / "run.py")
     write(root, ".test-lock/rules/README.md", (TEMPLATES / "rules.md").read_text())
     workflows = {"test-lock.yml": "workflow.yml", "test-lock-run.yml": "run.yml"}
-    values = {"TEST_LOCK_COMMIT": args.pin}
+    values = {}
     if args.cases:
         workflows["test-lock-cases.yml"] = "cases.yml"
         values["CASES_REPOSITORY"], values["CASES_COMMIT"] = args.cases
     if args.watch:
         workflows["test-lock-watch.yml"] = "watch.yml"
     for name, template in workflows.items():
-        text = (TEMPLATES / template).read_text()
+        text = judged_by((TEMPLATES / template).read_text(), args.pin)
         for key, value in values.items():
             text = text.replace(key, value)
         write(root, f".github/workflows/{name}", text)
