@@ -278,15 +278,39 @@ def _starts(words, files=()):
     return bool(words) and not (program[0] in _STARTS_NOTHING or _reads(program + named[1:], ()) or _only_talks(words))
 
 
+def _ahead(args):
+    """How many words behind a wrapper can be its program: none after one that names a program that starts nothing.
+
+    That name can also be the value of an option, as in sudo -u cat bash."""
+    return next((i for i, (before, w) in enumerate(zip([""] + args, args))
+                 if _known(w) in _KNOWN and not before.startswith("-")), len(args))
+
+
 def _handed(words):
-    """The command line that a command hands to a shell, if the signs in it matter.
+    """The command line that a command hands to a shell here, or that holds signs which a shell elsewhere acts on.
 
     The name counts where it can start the program. A file that grep looks into can be called watch."""
     words = words[opening(words):]
-    at = next((i for i, w in enumerate(words) if os.path.basename(w) in _READ_AGAIN), len(words))
-    if not any(ord(c) in _SIGNS for w in words[at:] for c in w) or not _starts(words):
+    if not _starts(words):
         return ""
-    return " ".join(shlex.quote(w) if re.search(r"""[\s'"\\]""", w) else w for w in words[at + 1:])
+    wrapped = os.path.basename(words[0]) in WRAPPERS
+    at = next((i for i, w in enumerate(words) if os.path.basename(w) in _READ_AGAIN | SHELLS), len(words))
+    if at == len(words) or wrapped and at > _ahead(words[1:]):
+        return ""
+    program, args, runs = os.path.basename(words[at]), words[at + 1:], wrapped or at == 0
+    if program in SHELLS:
+        while args and args[0].startswith("-"):
+            if re.fullmatch(r"-\w*c", args[0]):
+                return args[1] if runs and args[1:] else ""
+            args = args[2 if args[0] in ("-o", "-O") else 1:]
+        return ""
+    if runs and program != "ssh":
+        while args and (args[0].startswith("-") or args[0].isdigit()):
+            args = args[1:]
+        return " ".join(args)
+    if not any(ord(c) in _SIGNS for w in args for c in w):
+        return ""
+    return " ".join(shlex.quote(w) if re.search(r"""[\s'"\\]""", w) else w for w in args)
 
 
 def _runs_piped(words):
@@ -299,10 +323,7 @@ def _runs_piped(words):
     if program in WRAPPERS:
         # An option can take the next word, and env -S takes a whole command as one, so the program may be any of them.
         args = " ".join(args).split()
-        # What follows a program that starts nothing is no program, unless that one is the value of an option.
-        end = next((i for i, (before, w) in enumerate(zip([""] + args, args))
-                    if _known(w) in _KNOWN and not before.startswith("-")), None)
-        return any(_runs_piped(args[i:]) for i, w in enumerate(args[:end]) if os.path.basename(w) not in WRAPPERS)
+        return any(_runs_piped(args[i:]) for i, w in enumerate(args[:_ahead(args)]) if os.path.basename(w) not in WRAPPERS)
     return program in SHELLS or program in INTERPRETERS and (bool(_STDIN & set(args)) or all(w.startswith("-") for w in args))
 
 
@@ -425,7 +446,5 @@ def check_command(command, test_command=""):
         if tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
             if following != ["exit", "$?"] and following[:2] != ["echo", "$?"]:
                 found.append(Violation(13, short, "hides the test command's failure."))
-        if words and os.path.basename(words[0]) in SHELLS and "-c" in words[:-1]:
-            found += check_command(words[words.index("-c") + 1], test_command)
         found += check_command(_handed(words), test_command)
     return found
