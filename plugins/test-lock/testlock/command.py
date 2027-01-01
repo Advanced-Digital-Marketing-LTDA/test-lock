@@ -94,7 +94,7 @@ def _marked(command, skip=()):
     return found
 
 
-READERS = {"cat", "head", "tail", "wc", "ls", "grep", "cd", "echo"}
+READERS = {"cat", "head", "tail", "wc", "ls", "grep", "cd"}
 GIT_READERS = {"status", "log", "show", "diff", "ls-files", "ls-remote"}
 # Options, in any shortened form git accepts, that write a file or run a program.
 GIT_ACTS = ("--ou", "--ext", "--exe", "--up")
@@ -203,7 +203,7 @@ _HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_C
 
 
 def _only_talks(words):
-    """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
+    """True for a program that prints, fetches, sends or keeps history, unless this call hands it a command to run."""
     start = opening(words)
     program, args = os.path.basename(words[start]) if words[start:] else "", words[start + 1:]
     if any("$(" in w or "`" in w for w in words) or any(_HANDS.match(w) for w in args):
@@ -222,7 +222,7 @@ def _only_talks(words):
             return False
         here = _HANDS_HERE.get(args[0])
         return not (here and any(here.match(w) for w in args[1:]))
-    return program in ("curl", "wget")
+    return program in ("curl", "echo", "wget")
 
 
 def _names_test(words):
@@ -241,7 +241,7 @@ _TAKES_NEXT = re.compile(r"-[adEIjLnPs]")
 WRAPPERS = {"chroot", "doas", "env", "exec", "flock", "ionice", "nice", "nohup", "setsid", "stdbuf", "sudo", "taskset",
             "timeout", "unbuffer"}
 # Programs that start nothing, whatever name they are given.
-_STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "for", "md5sum", "mv", "printf", "read",
+_STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for", "md5sum", "mv", "printf", "read",
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
