@@ -2,6 +2,7 @@
 import os
 import re
 import shlex
+from itertools import dropwhile
 
 from .catalog import Violation
 
@@ -46,11 +47,28 @@ _STREAMS = re.compile(r"""(?P<kept>'[^']*'|"(?:\\.|[^"\\])*"|\\.)|(?<![^\s;&|()<
                       r"""[<>]&[ \t]*(?:\d+-?|-)(?=[\s;&|()<>`]|$)""", re.S)
 
 
+# Quoted or escaped, the shell's signs are text. They get stand-ins there, so the ones the shell acts on stand out.
+# $ and { are text in single quotes only.
+_QUOTED = str.maketrans("${();<>|&", "\ue000\ue001\ue002\ue003\ue004\ue005\ue006\ue007\ue008")
+_UNQUOTED = {mark: sign for sign, mark in _QUOTED.items()}
+_FILLED = {ord(c): _QUOTED[ord(c)] for c in "${"}
+_SIGNS = {sign: mark for sign, mark in _QUOTED.items() if sign not in _FILLED}
+_ANGLES = {ord(c): _QUOTED[ord(c)] for c in "<>"}
+# Programs that hand their words to a shell, which acts on the signs in them.
+_READ_AGAIN = {"eval", "parallel", "sem", "ssh", "tmux", "watch"}
+
+
 def segments(command, skip=()):
     """[(words, redirect targets, separator that follows)] for each simple command.
 
     What < or <<< hands to a command is one of its words, unless `skip` holds that sign."""
-    text = _STREAMS.sub(lambda m: m["kept"] or " ", _strip_text(command)).replace("\n", " ; ")
+    return [([w.translate(_UNQUOTED) for w in words], [t.translate(_UNQUOTED) for t in targets], after)
+            for words, targets, after in _marked(command, skip)]
+
+
+def _marked(command, skip=()):
+    """The segments of a command, with stand-ins for the signs that are text."""
+    text = _STREAMS.sub(lambda m: (m["kept"] or " ").translate(_SIGNS), _strip_text(command)).replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.commenters = ""
     lexer.whitespace_split = True
@@ -84,9 +102,6 @@ GIT_ACTS = ("--ou", "--ext", "--exe", "--up")
 GH_READS = {"--jq", "-q", "--paginate", "--include", "-i", "--silent", "--slurp", "--template", "-t"}
 # Text that can run another command, or that only the shell can finish reading: here-documents, continued lines, $'\...'.
 UNSETTLED = re.compile(r"\$\(|`|[<>]\(|<<|\\\n|\$'[^']*\\")
-# In single quotes the shell leaves $ and { alone. They get stand-ins there, so the ones it may fill in stand out.
-_QUOTED = str.maketrans("${", "\ue000\ue001")
-_UNQUOTED = str.maketrans("\ue000\ue001", "${")
 # Options of find and rg that write a file or start a program. In rg, z counts unless it belongs to another option's value.
 FIND_ACTS = re.compile(r"-(?:exec|ok)(?:dir)?|-delete|-fls|-fprint[f0]?")
 RG_ACTS = re.compile(r"(?s)--(?:pre|hostname-bin)(?:=.*)?|--search-zip|-[^-ABCEMTdefgjmrtz]*z.*")
@@ -153,12 +168,17 @@ def _reads(words, targets):
     return words[:2] == ["gh", "api"] and all(w.split("=", 1)[0] in GH_READS for w in args if w.startswith("-"))
 
 
+def _settled(command):
+    """The command with stand-ins for a quoted < or >, which opens no here-document and no <( )."""
+    return _APART.sub(lambda m: m[0].translate(_ANGLES) if m["kept"] else m[0], command)
+
+
 def _reading(command):
     """For each simple command, whether it can only read."""
-    if UNSETTLED.search(command):
+    if UNSETTLED.search(_settled(command)):
         return [False for _ in segments(command)]
-    marked = _APART.sub(lambda m: m[0].translate(_QUOTED) if m[0].startswith("'") else m[0], command)
-    return [_reads(words, targets) if words else not targets for words, targets, _ in segments(marked)]
+    marked = _APART.sub(lambda m: m[0].translate(_FILLED) if m[0].startswith("'") else m[0], command)
+    return [_reads(words, targets) if words else not targets for words, targets, _ in _marked(marked)]
 
 
 def reads_only(command):
@@ -184,7 +204,7 @@ _HELPER = re.compile(r"\w*(?:PAGER|EDITOR|VISUAL|BROWSER|SSH|SSH_COMMAND|PROXY_C
 
 
 def _only_talks(words):
-    """True for a program that fetches, sends or keeps history, unless this call hands it a command to run."""
+    """True for a program that prints, fetches, sends or keeps history, unless this call hands it a command to run."""
     start = opening(words)
     program, args = os.path.basename(words[start]) if words[start:] else "", words[start + 1:]
     if any("$(" in w or "`" in w for w in words) or any(_HANDS.match(w) for w in args):
@@ -203,7 +223,7 @@ def _only_talks(words):
             return False
         here = _HANDS_HERE.get(args[0])
         return not (here and any(here.match(w) for w in args[1:]))
-    return program in ("curl", "wget")
+    return program in ("curl", "echo", "wget")
 
 
 def _names_test(words):
@@ -224,14 +244,53 @@ WRAPPERS = {"chroot", "doas", "env", "exec", "flock", "ionice", "nice", "nohup",
 # Programs that start nothing, whatever name they are given.
 _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for", "md5sum", "mv", "printf", "read",
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
+_KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
 
 
 def _starts(words):
-    """True when a command that gets the name of a test file may run that file."""
+    """True when a command may start a program whose name it gets, such as a test file."""
     # Here a variable is the name of a file, so it gives no option.
     named = [w.translate(_QUOTED) for w in words]
     return bool(words) and not (os.path.basename(words[0]) in _STARTS_NOTHING or _reads(named, ()) or _only_talks(words))
+
+
+def _ahead(args):
+    """How many words behind a wrapper can be its program: none after one that names a program that starts nothing.
+
+    That name can also be the value of an option, as in sudo -u cat bash."""
+    return next((i for i, (before, w) in enumerate(zip([""] + args, args))
+                 if os.path.basename(w) in _KNOWN and not before.startswith("-")), len(args))
+
+
+def _code(args):
+    """The command line in the arguments of a shell, which is the word after -c."""
+    while args and args[0].startswith("-"):
+        if re.fullmatch(r"-\w*c", args[0]):
+            return "".join(args[1:2])
+        args = args[2 if args[0] in ("-o", "-O") else 1:]
+    return ""
+
+
+def _handed(words):
+    """The command line that a command hands to a shell here, or that holds signs which a shell elsewhere acts on.
+
+    The name counts where it can start the program. A file that grep looks into can be called watch."""
+    words = words[opening(words):]
+    if not _starts(words):
+        return ""
+    wrapped = os.path.basename(words[0]) in WRAPPERS
+    at = next((i for i, w in enumerate(words) if os.path.basename(w) in _READ_AGAIN | SHELLS), len(words))
+    if at == len(words) or wrapped and at > _ahead(words[1:]):
+        return ""
+    program, args, runs = os.path.basename(words[at]), words[at + 1:], wrapped or at == 0
+    if program in SHELLS:
+        return _code(args) if runs else ""
+    if runs and program != "ssh":
+        return " ".join(dropwhile(lambda w: w.startswith("-") or w.isdigit(), args))
+    if not any(ord(c) in _SIGNS for w in args for c in w):
+        return ""
+    return " ".join(shlex.quote(w) if re.search(r"""[\s'"\\]""", w) else w for w in args)
 
 
 def _runs_piped(words):
@@ -244,7 +303,7 @@ def _runs_piped(words):
     if program in WRAPPERS:
         # An option can take the next word, and env -S takes a whole command as one, so the program may be any of them.
         args = " ".join(args).split()
-        return any(_runs_piped(args[i:]) for i, w in enumerate(args) if os.path.basename(w) not in WRAPPERS)
+        return any(_runs_piped(args[i:]) for i, w in enumerate(args[:_ahead(args)]) if os.path.basename(w) not in WRAPPERS)
     return program in SHELLS or program in INTERPRETERS and ("-" in args or all(w.startswith("-") for w in args))
 
 
@@ -268,7 +327,7 @@ def _testing(parsed):
 
 def starts_tests(command):
     """True when any part of a command may run tests, a script typed into it included."""
-    if "<<" in command and TEST_WORD.search(command):
+    if "<<" in _settled(command) and TEST_WORD.search(command):
         # Text typed into a command runs when the shell fills it in, or when a program that may run it is there.
         parts = [words for words, _, _ in segments(command)]
         return bool(re.search(r"\$\(|`", command)) or any(
@@ -292,6 +351,8 @@ def writes(command, cwd):
 def _written(parsed, cwd):
     found = []
     for words, targets, _ in parsed:
+        if handed := _handed(words):
+            found += writes(handed, cwd)
         while words and (re.match(r"^\w+=", words[0]) or words[0] in ("sudo", "env", "command", "xargs")):
             words = words[1:]
         program = os.path.basename(words[0]) if words else ""
@@ -355,6 +416,5 @@ def check_command(command, test_command=""):
         if tests and separator in ("||", ";") and following[:1] in (["true"], [":"], ["echo"], ["exit"]):
             if following != ["exit", "$?"] and following[:2] != ["echo", "$?"]:
                 found.append(Violation(13, short, "hides the test command's failure."))
-        if words and os.path.basename(words[0]) in SHELLS and "-c" in words[:-1]:
-            found += check_command(words[words.index("-c") + 1], test_command)
+        found += check_command(_handed(words), test_command)
     return found
