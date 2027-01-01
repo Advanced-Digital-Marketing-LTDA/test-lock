@@ -126,7 +126,7 @@ def test_an_older_hook_of_ours_is_replaced_and_any_other_still_runs(name, own, t
         git(root, "checkout", "-q", "plain")
         hook, ran = os.path.join(root, ".git/hooks/pre-push"), os.path.join(root, ".git", name)
         put(root, ".git/hooks/pre-push", f"#!/bin/sh\n# {'test-lock' if own else name}\necho x >> '{ran}'\nexit {int(own)}\n")
-        os.chmod(hook, 0o755)
+        os.chmod(hook, 0o700)
         for _ in range(times):
             install_pre_push(root)
         assert push(root, "plain")
