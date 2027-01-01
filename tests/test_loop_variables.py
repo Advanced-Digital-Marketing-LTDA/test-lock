@@ -7,9 +7,13 @@ from testlock.command import check_command, starts_tests
 files = st.builds("{}/{}.test.{}".format, names, names, st.sampled_from(["ts", "js", "sh"]))
 # {r} is a program that reads what the variable v names, unless v gives it an option that starts something.
 READERS = ["find {n} $v", "rg {n} \"$v\"", "sed -n p $v", "awk 1 ${{v}}", "find {n} \\( -name $v \\)"]
-GIVEN = ["for v in {f}\ndo\n{r}\ndone", "ls {f} | while read v\ndo\n{r}\ndone", "for g in {n}; do for v in {f}; do {r}; done; done"]
+GIVEN = ["for v in {f}\ndo\n{r}\ndone", "ls {f} | while read v\ndo\n{r}\ndone",
+         "ls {f} | while IFS= read -d , -r v; do {r}; done", "for g in {n}; do for v in {f}; do {r}; done; done"]
 NOT_GIVEN = ["read v; ls {f} | xargs {r}", "for v in {n}\ndo\nls {f} | xargs {r}\ndone", "echo {n} | while read v\ndo\nls {f} | xargs {r}\ndone",
              "for g in {f} v\ndo\n{r}\ndone", "for g in {f}\ndo\nread v\n{r}\ndone"]
+# The list of the loop that sets v, inside a loop over a test file g.
+FILES = ["{f}", "$g", "\"${{g}}\" {n}", "$d/{f}", "${{d}}/*.test.ts", "{n}/{{a,b}}.test.ts", "$(ls {f})", "\"$(ls {f})\""]
+OPTIONS = ["$words", "{f} ${{words}}", "\"$@\"", "-delete", "{f} -delete", "{{-delete,{n}}}", "$g$words"]
 
 
 def hidden(command):
@@ -23,6 +27,18 @@ def test_a_variable_is_a_file_only_where_a_loop_sets_it_to_one(path, name):
         for shapes, runs in ((GIVEN, False), (NOT_GIVEN, True)):
             for shape in shapes:
                 command = shape.format(f=path, n=name, r=reader.format(n=name))
+                assert hidden(command) == runs, command
+
+
+@given(path=files, name=names)
+def test_a_loop_variable_is_no_file_when_its_list_can_hold_an_option(path, name):
+    # rule: R-read-1
+    for reader in READERS:
+        for lists, runs in ((FILES, False), (OPTIONS, True)):
+            for words in lists:
+                # v held a file before, which says nothing about what it holds now.
+                inner = f"for v in $g; do stat $v; done; for v in {words.format(f=path, n=name)}; do {reader.format(n=name)}; done"
+                command = f"for g in {path}; do {inner}; done"
                 assert hidden(command) == runs, command
 
 

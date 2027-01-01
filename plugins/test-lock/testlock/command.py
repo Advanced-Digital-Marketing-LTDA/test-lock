@@ -263,6 +263,8 @@ _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
+# A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
+_MAY_BE_OPTION = re.compile(r"^[-{]|\$(?!$|\(|\{?\w+\}?/)")
 
 
 def _takes_next(option):
@@ -270,11 +272,14 @@ def _takes_next(option):
     return bool(_TAKES_NEXT.fullmatch(option)) or len(option) > 2 and any(name.startswith(option) for name in _TAKE_NEXT)
 
 
+def _named(word, files):
+    """The word with stand-ins for {} and the variables in `files`. A file's name gives no option. Any other variable can."""
+    return re.sub(r"\$\{?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], word)
+
+
 def _starts(words, files=()):
     """True when a command may start a program whose name it gets, such as a test file. `files` are the variables that hold one."""
-    # A file's name gives no option, and neither does {}. Any other variable can.
-    named = [re.sub(r"\$\{?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], w).translate(_SIGNS)
-             for w in words]
+    named = [_named(w, files).translate(_SIGNS) for w in words]
     program = [_known(w) for w in named[:1]]
     return bool(words) and not (program[0] in _STARTS_NOTHING or _reads(program + named[1:], ()) or _only_talks(words))
 
@@ -346,7 +351,9 @@ def _testing(text):
         loops += begins
         handed = handed or begins > 0 and fed or listing and named
         if begins and (lists or command[:1] == ["read"]):
-            files.update(command[1:2] if lists else command[1:])
+            variables = set(command[1:2] if lists else command[1:])
+            options = lists and any(_MAY_BE_OPTION.search(_named(w, files)) for w in command[3:])
+            files = files - variables if options else files | variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
         fills = any("$(" in w or "`" in w for w in words)
         runs = (fed and _runs_piped(command) or handed and _starts(command, files)
