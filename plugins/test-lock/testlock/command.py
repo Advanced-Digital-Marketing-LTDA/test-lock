@@ -264,7 +264,7 @@ _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _LOOPS = ("while", "until", "for", "select")
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
-_MAY_BE_OPTION = re.compile(r"^[-{]|\$(?!$|\(|\{?\w+\}?/)")
+_MAY_BE_OPTION = re.compile(r"(?:^[-{])|\$(?!$|\(|\{?\w+\}?/)")
 
 
 def _takes_next(option):
