@@ -248,9 +248,9 @@ def _names_test(words):
 
 
 # Programs that run what they are piped when one of _STDIN or nothing but options follows them.
-# Each with its options that hold the program itself.
-INTERPRETERS = dict.fromkeys(("python", "python3"), r"-\w*c") | dict.fromkeys(("ruby", "perl"), r"-[alnpw0]*e") | {
-    "node": r"-p?e|-p|--eval|--print", "php": "-r"}
+# Each with its options that hold the program itself, which can stand in the same word.
+INTERPRETERS = dict.fromkeys(("python", "python3"), r"-[bBdEhiIOPqRsSuvVx]*c.*") | {
+    "node": r"-p?e|-p|--(?:eval|print)(?:=.*)?", "perl": r"-[alnpw0]*[eE].*", "php": "-r.*", "ruby": r"-[alnpw0]*e.*"}
 _STDIN = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 # Programs that start another one with the names they are piped, and their options that take the next word.
 # A short one can follow others in the same word, and a long one can be cut short.
@@ -282,7 +282,7 @@ def _takes_next(option):
 def _named(word, files):
     """The word with stand-ins for {} and the variables in `files`. A file's name, or what is left of it, gives no option.
     Any other variable can, and so can ${v:+-x}."""
-    return re.sub(r"\$(?:\{(?=\w+[}%#^,]))?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], word)
+    return re.sub(r"\$(?:\{(?=\w+(?:\[[@*0]\])?[}%#^,]))?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], word)
 
 
 def _starts(words, files=()):
@@ -344,7 +344,7 @@ def _runs_piped(words):
     if program not in INTERPRETERS:
         return program in SHELLS
     ahead = list(takewhile(lambda w: not re.fullmatch(INTERPRETERS[program], w), args))
-    return bool(_STDIN & set(ahead)) or all(w.startswith("-") for w in args)
+    return bool(_STDIN & set(ahead)) or ahead == args and all(w.startswith("-") for w in args)
 
 
 def _filled(command):

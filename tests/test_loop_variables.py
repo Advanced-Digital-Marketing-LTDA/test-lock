@@ -151,8 +151,8 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
 @given(path=files, name=names)
 def test_only_what_is_left_of_a_files_name_counts_as_a_file(reader, path, name):
     # rule: R-read-1
-    for expansions, runs in ((["$v", "${v}", "${v%.*}", "${v%%.*}", "${v##*/}", "${v#*/}", "${v^^}", "${v,,}"], False),
-                             (["${v:+-delete}", "${v:-$w}", "${v:=$w}", "${v+-delete}", "${v/*/-delete}", "${v:0:7}", "${!v}", "${v@P}"], True)):
+    for expansions, runs in ((["$v", "${v}", "${v%.*}", "${v%%.*}", "${v##*/}", "${v#*/}", "${v^^}", "${v,,}", "${v[@]}", "${v[*]}", "${v[0]}", "${v[@]%.*}"], False),
+                             (["${v:+-delete}", "${v:-$w}", "${v:=$w}", "${v+-delete}", "${v/*/-delete}", "${v:0:7}", "${!v}", "${v@P}", "${v[@]:+-delete}", "${v[0]/*/-delete}"], True)):
         for expansion in expansions:
             for word in (expansion, f'"{expansion}"'):
                 command = f"for v in {path}; do {reader.format(n=name, v=word)}; done"
@@ -160,7 +160,7 @@ def test_only_what_is_left_of_a_files_name_counts_as_a_file(reader, path, name):
 
 
 # Options of each interpreter that hold the program itself.
-CODE = {"python": ["-c", "-uc"], "python3": ["-c", "-Bc"], "node": ["-e", "-p", "-pe", "--eval", "--print"], "ruby": ["-e", "-ne"], "perl": ["-e", "-lane"], "php": ["-r"]}
+CODE = {"python": ["-c", "-uc"], "python3": ["-c", "-Bc"], "node": ["-e", "-p", "-pe", "--eval", "--print"], "ruby": ["-e", "-ne"], "perl": ["-e", "-lane", "-E"], "php": ["-r"]}
 
 
 @given(path=files, name=names, source=st.sampled_from(["-", "/dev/stdin", "/dev/fd/0"]))
@@ -171,7 +171,12 @@ def test_an_interpreter_that_is_given_its_program_runs_no_piped_one(path, name, 
             assert not hidden(f"cat {path} | {program} {option} {name} {source}"), (program, option)
             assert not hidden(f"cat {path} | {program} -w {option} {name}"), (program, option)
             assert hidden(f"cat {path} | {program} {source} {option} {name}"), (program, option)
-    for program, option in (("node", "-r"), ("ruby", "-rdate"), ("perl", "-c"), ("php", "-c"), ("python3", "-m")):
+            if program != "node" or option.startswith("--"):
+                attached = f"{option}{'=' * (program == 'node')}'{name}'"
+                assert not hidden(f"cat {path} | {program} {attached} {source}"), (program, attached)
+                assert not hidden(f"cat {path} | {program} {attached}"), (program, attached)
+    for program, option in (("node", "-r"), ("ruby", "-rdate"), ("perl", "-c"), ("php", "-c"), ("python3", "-m"),
+                            ("python3", "-Xtracemalloc"), ("ruby", "-Eutf-8"), ("node", "--experimental-eval")):
         assert hidden(f"cat {path} | {program} {option} {name} {source}"), (program, option)
 
 
