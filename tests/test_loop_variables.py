@@ -1,4 +1,6 @@
 """R-read-1: only a loop's own files and runs count for it, and only what xargs fills in counts as a file."""
+import re
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -145,6 +147,14 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
         # These can start a program themselves, with -C.
         command = f"for v in {path}; do {shape}; {reader.format(n=name)}; done"
         assert starts_tests(command) and not hidden(command), command
+    for fill, unnamed in (("read", "REPLY"), ("read -r < w", "REPLY"), ("mapfile -t", "MAPFILE"), ("readarray < w", "MAPFILE")):
+        look = re.sub(r"\bv\b", unnamed, reader).format(n=name)
+        for before, runs in (("", False), (f"{fill}; ", True)):
+            command = f"for {unnamed} in {path}; do {before}{look}; done"
+            assert hidden(command) == runs, command
+    command = re.sub(r"\bv\b", "REPLY", reader).format(n=name)
+    assert not hidden(f"ls {path} | while read -r; do {command}; done"), command
+    assert hidden(f"ls {path} | while read -r w; do {command}; done"), command
 
 
 @pytest.mark.parametrize("reader", ["find {n} {v}", "rg {n} {v}", "sed -n p {v}", "awk 1 {v}"])

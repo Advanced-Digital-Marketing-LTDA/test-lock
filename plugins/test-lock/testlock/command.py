@@ -270,6 +270,8 @@ _BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "fal
 _LOOPS = ("while", "until", "for", "select")
 # The options that take the next word, of what fills the variables it names behind its options. The one after read -a is a variable.
 _FILLS = {"read": r"-[ers]*[diNnptu]", "mapfile": r"-t*[CcdnOsu]", "readarray": r"-t*[CcdnOsu]"}
+# The variable that each of them fills when it names none.
+_UNNAMED = {"read": "REPLY", "mapfile": "MAPFILE", "readarray": "MAPFILE"}
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
 _MAY_BE_OPTION = re.compile(r"(?:^[-{])|\$(?!$|\(|\{?\w+\}?/)")
 
@@ -353,7 +355,7 @@ def _filled(command):
     if program in _FILLS:
         while args and args[0].startswith("-"):
             args = args[2 if re.fullmatch(_FILLS[program], args[0]) else 1:]
-        return args
+        return args or [_UNNAMED[program]]
     if program == "printf" and "".join(args[:1]).startswith("-v"):
         return [args[0][2:] or "".join(args[1:2])]
     return args[1:2] if program == "getopts" else []
@@ -385,7 +387,8 @@ def _testing(text):
         handed = handed or begins > 0 and fed or listing and named
         # A variable that is filled again can hold an option.
         files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
-        files = files - set(_filled(command))
+        # A file that is read from stays among the words, so what looks like a name can be that.
+        files = files - {*_filled(command), _UNNAMED.get("".join(command[:1]))}
         if begins and (lists or command[:1] == ["read"]):
             variables = set(command[1:2] if lists else _filled(command))
             files = files | variables
