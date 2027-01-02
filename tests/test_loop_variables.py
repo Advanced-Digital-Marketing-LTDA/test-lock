@@ -131,8 +131,9 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
 
 # What can stand in a loop over v without, and with, v losing the file it holds.
 KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete", "printf '%s: ' v", "grep -v v $v",
-         "printf %s v", "read -p v w", "read -rd v w", "read w < v", "getopts v w", "getopts {n} w v"]
-LOSES = ["printf -vv %s -delete", "v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v",
+         "printf %s v", "read -p v w", "read -rd v w", "read w < v", "echo v=-delete", "grep v=-delete {n}", "w=(-delete)", "getopts v w", "getopts {n} w v"]
+LOSES = ["printf -vv %s -delete", "v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "export v=-delete", "readonly v=-delete", "typeset v=-delete", "local v=-delete", "let v=-1", "eval 'v=-delete'",
+         "{n}= v=-delete", "v=(-delete)", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v",
          "mapfile -t v < w", "readarray -tn 1 v < w"]
 
 
@@ -144,8 +145,8 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
         for shape in shapes:
             command = f"for v in {path}; do {shape.format(n=name)}; {reader.format(n=name)}; done"
             assert hidden(command) == starts_tests(command) == runs, command
-    for shape in ("mapfile -O v w", "readarray -ts v w", "read w <<< v"):
-        # mapfile can start a program itself, with -C, and any text after <<< can hold a command.
+    for shape in ("mapfile -O v w", "readarray -ts v w", "read w <<< v", "v+=(-delete)"):
+        # mapfile can start a program itself, with -C, any text after <<< can hold a command, and += can collect files.
         command = f"for v in {path}; do {shape}; {reader.format(n=name)}; done"
         assert starts_tests(command) and not hidden(command), command
     for fill, unnamed in (("read", "REPLY"), ("read -r < w", "REPLY"), ("mapfile -t", "MAPFILE"), ("readarray < w", "MAPFILE")):

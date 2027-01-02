@@ -268,6 +268,8 @@ _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "getopts", "let", "local", "readonly", "return",
              "set", "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
+# Commands of the shell whose words are assignments.
+_ASSIGNS = {"declare", "eval", "export", "let", "local", "readonly", "typeset"}
 # The options that take the next word, of what fills the variables it names behind its options. The one after read -a is a variable.
 _FILLS = {"read": r"-[ers]*[diNnptu]", "mapfile": r"-t*[CcdnOsu]", "readarray": r"-t*[CcdnOsu]"}
 # The variable that each of them fills when it names none.
@@ -386,7 +388,8 @@ def _testing(text):
         ran, piped = ran and not begins, piped or begins > 0 and fed
         handed = handed or begins > 0 and fed or listing and named
         # A variable that is filled again can hold an option.
-        files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
+        given_to = (w.split("=", 1) for w in (words if command and command[0] in _ASSIGNS else words[:start]) if re.match(r"\w+=", w))
+        files = files - {v for v, value in given_to if _MAY_BE_OPTION.search(_named(value, files)) or after == "(" and not value}
         # What the command reads from is no name of a variable.
         filled = set(_filled(given[opening(given):]))
         files = files - filled
