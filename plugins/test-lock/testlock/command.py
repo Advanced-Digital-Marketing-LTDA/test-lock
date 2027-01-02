@@ -174,9 +174,9 @@ def _settled(command):
     return _APART.sub(lambda m: m[0].translate(_ANGLES) if m["kept"] else m[0], command)
 
 
-def _literal(command):
+def _literal(command, skip=()):
     """The segments of a command, with stand-ins for the signs that are text and for $ and { in single quotes."""
-    return _marked(_APART.sub(lambda m: m[0].translate(_FILLED) if m[0].startswith("'") else m[0], command))
+    return _marked(_APART.sub(lambda m: m[0].translate(_FILLED) if m[0].startswith("'") else m[0], command), skip)
 
 
 def _reading(command):
@@ -369,7 +369,7 @@ def _testing(text):
     found, files, variables, loops = [], set(), set(), []
     fed = piped = listing = listed = handed = ran = more = array = starts = False
     depth = 0
-    for marked, targets, after in _literal(text):
+    for (marked, targets, after), (given, _, _) in zip(_literal(text), _literal(text, ("<", "<<<"))):
         words = [w.translate(_UNSIGNED) for w in marked + targets]
         words = words[:len(marked)] + [t for t in words[len(marked):] if "$(" in t or "`" in t]
         words = ["for", "", "in"] * more + words
@@ -387,14 +387,16 @@ def _testing(text):
         handed = handed or begins > 0 and fed or listing and named
         # A variable that is filled again can hold an option.
         files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
-        # A file that is read from stays among the words, so what looks like a name can be that.
-        files = files - {*_filled(command), _UNNAMED.get("".join(command[:1]))}
+        # What the command reads from is no name of a variable.
+        filled = set(_filled(given[opening(given):]))
+        files = files - filled
         if begins and (lists or command[:1] == ["read"]):
-            variables = set(command[1:2] if lists else _filled(command))
+            variables = set(command[1:2]) if lists else filled
             files = files | variables
         if lists:
             depth = int(command[2:3] != ["in"])
-            if any(_MAY_BE_OPTION.search(_named(w, files - variables)) for w in command[3:]):
+            # Without a list, the loop goes through "$@".
+            if depth and after != "(" or any(_MAY_BE_OPTION.search(_named(w, files - variables)) for w in command[3:]):
                 files = files - variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
         # A command such as eval fills in what single quotes hold.

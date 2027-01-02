@@ -12,11 +12,12 @@ files = st.builds("{}/{}.test.{}".format, names, names, st.sampled_from(["ts", "
 READERS = ["find {n} $v", "rg {n} \"$v\"", "sed -n p $v", "awk 1 ${{v}}", "find {n} \\( -name $v \\)"]
 GIVEN = ["for v in {f}\ndo\n{r}\ndone", "ls {f} | while read v\ndo\n{r}\ndone",
          "ls {f} | while IFS= read -d , -r v; do {r}; done",
-         "ls {f} | while read -rd '' -p {n} v; do {r}; done", "for g in {n}; do for v in {f}; do {r}; done; done"]
+         "ls {f} | while read -rd '' -p {n} v; do {r}; done", "for g in {n}; do for v in {f}; do {r}; done; done", "for v ({f}) {r}"]
 NOT_GIVEN = ["read v; ls {f} | xargs {r}", "for v in {n}\ndo\nls {f} | xargs {r}\ndone", "echo {n} | while read v\ndo\nls {f} | xargs {r}\ndone",
              "for g in {f}; do for v in $v; do {r}; done; done",
              *(f"ls {{f}} | while read -r{option} v g; do {{r}}; done" for option in "diNnptu"),
-             "for g in {f} v\ndo\n{r}\ndone", "for g in {f}\ndo\nread v\n{r}\ndone"]
+             "for g in {f} v\ndo\n{r}\ndone", "for g in {f}\ndo\nread v\n{r}\ndone",
+             "for g in {f}; do for v; do {r}; done; done", "for g in {f}\ndo\nselect v\ndo\n{r}\ndone\ndone"]
 # The list of the loop that sets v, inside a loop over a test file g.
 FILES = ["{f}", "$g", "\"${{g}}\" {n}", "$d/{f}", "${{d}}/*.test.ts", "{n}/{{a,b}}.test.ts", "$(ls {f})", "\"$(ls {f})\"",
          "$(ls {f}) {n} {f}", "$(ls $(echo {f})) {n}", "$(for w in {f}; do echo $w; done) {f}"]
@@ -130,7 +131,7 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
 
 # What can stand in a loop over v without, and with, v losing the file it holds.
 KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete", "printf '%s: ' v", "grep -v v $v",
-         "printf %s v", "read -p v w", "read -rd v w", "getopts v w", "getopts {n} w v"]
+         "printf %s v", "read -p v w", "read -rd v w", "read w < v", "getopts v w", "getopts {n} w v"]
 LOSES = ["printf -vv %s -delete", "v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v",
          "mapfile -t v < w", "readarray -tn 1 v < w"]
 
@@ -143,13 +144,13 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
         for shape in shapes:
             command = f"for v in {path}; do {shape.format(n=name)}; {reader.format(n=name)}; done"
             assert hidden(command) == starts_tests(command) == runs, command
-    for shape in ("mapfile -O v w", "readarray -ts v w"):
-        # These can start a program themselves, with -C.
+    for shape in ("mapfile -O v w", "readarray -ts v w", "read w <<< v"):
+        # mapfile can start a program itself, with -C, and any text after <<< can hold a command.
         command = f"for v in {path}; do {shape}; {reader.format(n=name)}; done"
         assert starts_tests(command) and not hidden(command), command
     for fill, unnamed in (("read", "REPLY"), ("read -r < w", "REPLY"), ("mapfile -t", "MAPFILE"), ("readarray < w", "MAPFILE")):
         look = re.sub(r"\bv\b", unnamed, reader).format(n=name)
-        for before, runs in (("", False), (f"{fill}; ", True)):
+        for before, runs in (("", False), (f"{fill}; ", True), (f"{fill.replace(' < w', '')} w; ", False)):
             command = f"for {unnamed} in {path}; do {before}{look}; done"
             assert hidden(command) == runs, command
     command = re.sub(r"\bv\b", "REPLY", reader).format(n=name)
