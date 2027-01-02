@@ -88,17 +88,44 @@ BUILTINS = ["case {} in x) echo;; esac", "declare v={}", "exit {}", "export v={}
 def test_a_command_in_a_loop_over_test_files_counts_when_it_can_start_one(end, path, name):
     # rule: R-read-1
     harmless = [b.format(word) for b in BUILTINS for word in (name, "$f")] + [f"make {name}", f"cat $f || {name}"]
-    for body, runs in [(b, False) for b in harmless] + [(f"make {name} $f", True), ("bash", True), ("v=; bash $f", True), ("xargs make", True), ("test -n \"$(./$f.test.sh)\"", True)]:
+    # Only a loop that is piped the names shares them with a command that reads its input.
+    for body in ("bash", f"bash -c 'echo {name}'", "xargs make", f"for i in {name}; do echo; done; bash"):
+        for loop, runs in ((f"for f in {path}", False), (f"ls {path} | while read f", True), (f"ls {path} | for i in {name}", True)):
+            assert hidden(f"{loop}; do {body}; done{end}") == runs, (loop, body, end)
+    for body, runs in [(b, False) for b in harmless] + [(f"make {name} $f", True), ("v=; bash $f", True), ("test -n \"$(./$f.test.sh)\"", True)]:
         assert hidden(f"for f in {path}; do {body}; done{end}") == runs, (body, end)
     for body in harmless:
         assert hidden(f"for f in {path}; do {body}; bash $f; done{end}"), (body, end)
+
+
+# Each runs what the loop over {f} is given, from outside of it or inside a word.
+LEAVING = ["for f in {f}; do echo; done; bash $f", "for f in {f}; do t=$f; done; bash $t", "for f in {f}; do v+=($f); done; bash ${{v[@]}}",
+           "for f in {f}; do cat $f > x.sh; done; bash x.sh", "for f in {f}; do cat $f; done > x.sh; bash x.sh", "for f in {f}; do echo \"$(bash $f)\"; done",
+           "select f in {f}; do echo \"`bash $f`\"; done", "{{ for f in {f}; do cat $f; done; }} | bash", "bash <(for f in {f}; do cat $f; done)"]
+
+
+@given(path=files, name=names)
+def test_a_test_file_that_can_leave_its_loop_counts(path, name):
+    # rule: R-read-1
+    for given_file, runs in ((path, True), (name, False)):
+        for shape in LEAVING:
+            assert starts_tests(shape.format(f=given_file)) == runs, shape.format(f=given_file)
+        for loop in ("for f in {f}", "ls {f} | while read f"):
+            for look in ("cat $f", "echo $f"):
+                for reader in ("bash", "xargs bash", "sort | python3 -"):
+                    for body in (f"{look}; done | {reader}", f"{look} | {reader}; done"):
+                        command = f"{loop.format(f=given_file)}; do {body}"
+                        assert starts_tests(command) == hidden(command) == runs, command
+    for look in ("cat $f", "sed -n 1p $f", "test -f $f", "find $f | wc -l"):
+        assert not starts_tests(f"for f in {path}; do {look}; done | head; wc {name}"), look
+    assert not starts_tests(f"cat {path}; for f in {name}; do make $f; done")
 
 
 @given(path=files, name=names)
 def test_what_stands_next_to_a_run_or_a_list_of_files_is_no_run(path, name):
     # rule: R-read-1
     for apart in (f"for i in {name}\ndo\nls {path} | sort\nmake {name}\ndone", f"for f in {path}; do bash $f; done; for i in {name}; do make $i; done",
-                  f"for f in {path}; do bash $f && echo $f"):
+                  f"for f in {path}; do bash $f && echo $f", f"ls {path} | cat; bash"):
         assert not hidden(apart), apart
 
 

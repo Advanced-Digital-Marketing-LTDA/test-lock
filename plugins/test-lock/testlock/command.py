@@ -349,11 +349,11 @@ def _filled(args):
 
 def _testing(text):
     """For each simple command, whether it may run tests: by its own words, by what is piped to it or listed for its loop,
-    or as the end of a loop that ran some."""
+    or as the end of a loop that ran some. Then whether a loop lists test files and anything here could start a program."""
     # `loops` holds what was known where each open loop begins. `depth` counts the brackets that are open in a list, and
     # `more` says that what comes next is words of the list again, not a command in it. `array` says that of x=( ).
     found, files, variables, loops = [], set(), set(), []
-    fed = listing = handed = ran = more = array = False
+    fed = piped = listing = listed = handed = ran = more = array = starts = False
     depth = 0
     for marked, targets, after in _literal(text):
         words = [w.translate(_UNSIGNED) for w in marked + targets]
@@ -368,8 +368,8 @@ def _testing(text):
         inside = listing and "do" not in words[:start]
         listing = lists or inside
         begins = 0 if more else sum(w in _LOOPS for w in words[:start + 1])
-        loops += [(handed, ran, inside, depth, variables)] * begins
-        ran = ran and not begins
+        loops += [(handed, piped, ran, inside, depth, variables)] * begins
+        ran, piped = ran and not begins, piped or begins > 0 and fed
         handed = handed or begins > 0 and fed or listing and named
         if begins and (lists or command[:1] == ["read"]):
             variables = set(command[1:2] if lists else _filled(command[1:]))
@@ -379,23 +379,26 @@ def _testing(text):
             if any(_MAY_BE_OPTION.search(_named(w, files - variables)) for w in command[3:]):
                 files = files - variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
+        varies = "$" in "".join(command)
         fills = any("$(" in w or "`" in w for w in words)
-        # A command gets a loop's file from a variable, or reads its name.
-        runs = ((fed or handed) and _runs_piped(command) or handed and "$" in "".join(command) and _starts(command, files)
+        listed, starts = listed or lists and named, starts or _starts(command, files) or fills
+        # A command gets a loop's file from a variable, or reads what is piped to the loop.
+        runs = ((fed or piped) and _runs_piped(command) or handed and varies and _starts(command, files)
                 or named and (fills or not lists and command[:1] != ["test"]) and not _only_talks(words))
         looks = bool(marked[start:]) and _reads(marked[start:], targets) and not fills
         # A loop's result is that of its `done`, and its list is no part of it.
         ran = ran or runs and not looks and not lists
         found.append(runs or ran and ends)
+        # What a loop, or a command in it, makes of its files goes on through the pipe behind it.
+        fed = after in ("|", "(", ")") and (fed or named or handed and (ends or varies))
         if ends and loops:
             # A loop in another one's list hands its files on.
-            around, earlier, listing, depth, variables = loops.pop()
+            around, piped, earlier, listing, depth, variables = loops.pop()
             handed, ran = around or listing and handed, earlier or ran
         depth += (after == "(") - (after == ")")
         more = listing and depth == 0 and after == ")"
         array = after == "(" and "".join(words[-1:]).endswith("=")
-        fed = after in ("|", "(", ")") and (fed or named)
-    return found
+    return found, listed and starts
 
 
 def starts_tests(command):
@@ -405,7 +408,9 @@ def starts_tests(command):
         parts = [words for words, _, _ in segments(command)]
         return bool(re.search(r"\$\(|`", command)) or any(
             words[opening(words):] and not _only_talks(words) and not _reads(words[opening(words):], ()) for words in parts)
-    return any(tests and not reads for tests, reads in zip(_testing(command), _reading(command)))
+    testing, leaves = _testing(command)
+    # A loop can leave its files to a later command in a variable, a file or its output, so there any program counts.
+    return leaves or any(tests and not reads for tests, reads in zip(testing, _reading(command)))
 
 
 def _after(parsed, index):
@@ -459,7 +464,7 @@ def check_command(command, test_command=""):
     found = []
     short = command if len(command) < 80 else command[:77] + "..."
     parsed = segments(command)
-    reading, testing = _reading(command), _testing(command)
+    reading, testing = _reading(command), _testing(command)[0]
     for index, (words, _, _) in enumerate(parsed):
         if reading[index]:
             continue
