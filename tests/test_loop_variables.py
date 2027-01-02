@@ -127,8 +127,8 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
 
 
 # What can stand in a loop over v without, and with, v losing the file it holds.
-KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete"]
-LOSES = ["v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v"]
+KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete", "printf '%s: ' v", "grep -v v $v"]
+LOSES = ["printf -vv %s -delete", "v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v"]
 
 
 @pytest.mark.parametrize("reader", READERS)
@@ -139,6 +139,18 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
         for shape in shapes:
             command = f"for v in {path}; do {shape.format(n=name)}; {reader.format(n=name)}; done"
             assert hidden(command) == starts_tests(command) == runs, command
+
+
+@pytest.mark.parametrize("reader", ["find {n} {v}", "rg {n} {v}", "sed -n p {v}", "awk 1 {v}"])
+@given(path=files, name=names)
+def test_only_what_is_left_of_a_files_name_counts_as_a_file(reader, path, name):
+    # rule: R-read-1
+    for expansions, runs in ((["$v", "${v}", "${v%.*}", "${v%%.*}", "${v##*/}", "${v#*/}", "${v^^}", "${v,,}"], False),
+                             (["${v:+-delete}", "${v:-$w}", "${v:=$w}", "${v+-delete}", "${v/*/-delete}", "${v:0:7}", "${!v}", "${v@P}"], True)):
+        for expansion in expansions:
+            for word in (expansion, f'"{expansion}"'):
+                command = f"for v in {path}; do {reader.format(n=name, v=word)}; done"
+                assert hidden(command) == starts_tests(command) == runs, command
 
 
 # Options of each interpreter that hold the program itself.

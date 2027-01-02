@@ -249,8 +249,8 @@ def _names_test(words):
 
 # Programs that run what they are piped when one of _STDIN or nothing but options follows them.
 # Each with its options that hold the program itself.
-INTERPRETERS = {"python": r"-\w*c", "python3": r"-\w*c", "node": r"-p?e|-p|--eval|--print", "ruby": r"-[alnpw0]*e",
-                "perl": r"-[alnpw0]*e", "php": "-r"}
+INTERPRETERS = dict.fromkeys(("python", "python3"), r"-\w*c") | dict.fromkeys(("ruby", "perl"), r"-[alnpw0]*e") | {
+    "node": r"-p?e|-p|--eval|--print", "php": "-r"}
 _STDIN = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 # Programs that start another one with the names they are piped, and their options that take the next word.
 # A short one can follow others in the same word, and a long one can be cut short.
@@ -269,7 +269,7 @@ _BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "fal
              "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
 # Commands that fill the variables they name.
-_FILLERS = {"getopts", "mapfile", "printf", "read", "readarray"}
+_FILLERS = {"getopts", "mapfile", "read", "readarray"}
 # The options of read that take the next word. The one after -a is a variable.
 _READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
@@ -282,8 +282,9 @@ def _takes_next(option):
 
 
 def _named(word, files):
-    """The word with stand-ins for {} and the variables in `files`. A file's name gives no option. Any other variable can."""
-    return re.sub(r"\$\{?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], word)
+    """The word with stand-ins for {} and the variables in `files`. A file's name, or what is left of it, gives no option.
+    Any other variable can, and so can ${v:+-x}."""
+    return re.sub(r"\$(?:\{(?=\w+[}%#^,]))?(\w+)|\{\}", lambda m: m[0].translate(_QUOTED) if m[1] is None or m[1] in files else m[0], word)
 
 
 def _starts(words, files=()):
@@ -383,6 +384,8 @@ def _testing(text):
         files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
         if command[:1] and command[0] in _FILLERS:
             files = files - set(command[1:])
+        elif command[:1] == ["printf"] and command[1:] and command[1].startswith("-v"):
+            files = files - {command[1][2:], *command[2:3]}
         if begins and (lists or command[:1] == ["read"]):
             variables = set(command[1:2] if lists else _filled(command[1:]))
             files = files | variables
