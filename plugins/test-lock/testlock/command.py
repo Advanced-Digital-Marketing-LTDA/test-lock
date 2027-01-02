@@ -2,7 +2,7 @@
 import os
 import re
 import shlex
-from itertools import dropwhile
+from itertools import dropwhile, takewhile
 
 from .catalog import Violation
 
@@ -248,7 +248,9 @@ def _names_test(words):
 
 
 # Programs that run what they are piped when one of _STDIN or nothing but options follows them.
-INTERPRETERS = {"python", "python3", "node", "ruby", "perl", "php"}
+# Each with its options that hold the program itself.
+INTERPRETERS = {"python": r"-\w*c", "python3": r"-\w*c", "node": r"-p?e|-p|--eval|--print", "ruby": r"-[alnpw0]*e",
+                "perl": r"-[alnpw0]*e", "php": "-r"}
 _STDIN = {"-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"}
 # Programs that start another one with the names they are piped, and their options that take the next word.
 # A short one can follow others in the same word, and a long one can be cut short.
@@ -266,6 +268,8 @@ _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "let", "local", "readonly", "return", "set",
              "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
+# Commands that fill the variables they name.
+_FILLERS = {"getopts", "mapfile", "printf", "read", "readarray"}
 # The options of read that take the next word. The one after -a is a variable.
 _READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
@@ -338,7 +342,10 @@ def _runs_piped(words):
         # An option can take the next word, and env -S takes a whole command as one, so the program may be any of them.
         args = " ".join(args).split()
         return any(_runs_piped(args[i:]) for i, w in enumerate(args[:_ahead(args)]) if os.path.basename(w) not in WRAPPERS)
-    return program in SHELLS or program in INTERPRETERS and (bool(_STDIN & set(args)) or all(w.startswith("-") for w in args))
+    if program not in INTERPRETERS:
+        return program in SHELLS
+    ahead = list(takewhile(lambda w: not re.fullmatch(INTERPRETERS[program], w), args))
+    return bool(_STDIN & set(ahead)) or all(w.startswith("-") for w in args)
 
 
 def _filled(args):
@@ -372,6 +379,10 @@ def _testing(text):
         loops += [(handed, piped, ran, inside, depth, variables)] * begins
         ran, piped = ran and not begins, piped or begins > 0 and fed
         handed = handed or begins > 0 and fed or listing and named
+        # A variable that is filled again can hold an option.
+        files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
+        if command[:1] and command[0] in _FILLERS:
+            files = files - set(command[1:])
         if begins and (lists or command[:1] == ["read"]):
             variables = set(command[1:2] if lists else _filled(command[1:]))
             files = files | variables

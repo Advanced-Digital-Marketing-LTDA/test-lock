@@ -126,6 +126,37 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
     assert not starts_tests(f"make {name}; for f in {path}; do cat $f; done")
 
 
+# What can stand in a loop over v without, and with, v losing the file it holds.
+KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete"]
+LOSES = ["v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v"]
+
+
+@pytest.mark.parametrize("reader", READERS)
+@given(path=files, name=names)
+def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, name):
+    # rule: R-read-1
+    for shapes, runs in ((KEEPS, False), (LOSES, True)):
+        for shape in shapes:
+            command = f"for v in {path}; do {shape.format(n=name)}; {reader.format(n=name)}; done"
+            assert hidden(command) == starts_tests(command) == runs, command
+
+
+# Options of each interpreter that hold the program itself.
+CODE = {"python": ["-c", "-uc"], "python3": ["-c", "-Bc"], "node": ["-e", "-p", "-pe", "--eval", "--print"], "ruby": ["-e", "-ne"], "perl": ["-e", "-lane"], "php": ["-r"]}
+
+
+@given(path=files, name=names, source=st.sampled_from(["-", "/dev/stdin", "/dev/fd/0"]))
+def test_an_interpreter_that_is_given_its_program_runs_no_piped_one(path, name, source):
+    # rule: R-read-1
+    for program, options in CODE.items():
+        for option in options:
+            assert not hidden(f"cat {path} | {program} {option} {name} {source}"), (program, option)
+            assert not hidden(f"cat {path} | {program} -w {option} {name}"), (program, option)
+            assert hidden(f"cat {path} | {program} {source} {option} {name}"), (program, option)
+    for program, option in (("node", "-r"), ("ruby", "-rdate"), ("perl", "-c"), ("php", "-c"), ("python3", "-m")):
+        assert hidden(f"cat {path} | {program} {option} {name} {source}"), (program, option)
+
+
 @given(path=files, name=names)
 def test_what_stands_next_to_a_run_or_a_list_of_files_is_no_run(path, name):
     # rule: R-read-1
