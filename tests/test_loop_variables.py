@@ -127,7 +127,8 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
 
 
 # What can stand in a loop over v without, and with, v losing the file it holds.
-KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete", "printf '%s: ' v", "grep -v v $v"]
+KEEPS = ["v={n}", "v=${{v%.*}}", "v=$(ls \"$v\")", "w=-delete", "read w", "printf '%s\n' $v", "declare w=-delete", "printf '%s: ' v", "grep -v v $v",
+         "printf %s v", "read -p v w", "read -rd v w", "getopts v w", "getopts {n} w v"]
 LOSES = ["printf -vv %s -delete", "v=-delete", "v=$w", "v={{-delete,{n}}}", "declare v=-delete", "read v", "read -r w v", "printf -v v -- -delete", "mapfile v", "readarray v", "getopts {n} v"]
 
 
@@ -139,6 +140,10 @@ def test_a_variable_that_is_filled_again_holds_what_it_is_given(reader, path, na
         for shape in shapes:
             command = f"for v in {path}; do {shape.format(n=name)}; {reader.format(n=name)}; done"
             assert hidden(command) == starts_tests(command) == runs, command
+    for shape in ("mapfile -O v w", "readarray -s v w"):
+        # These can start a program themselves, with -C.
+        command = f"for v in {path}; do {shape}; {reader.format(n=name)}; done"
+        assert starts_tests(command) and not hidden(command), command
 
 
 @pytest.mark.parametrize("reader", ["find {n} {v}", "rg {n} {v}", "sed -n p {v}", "awk 1 {v}"])

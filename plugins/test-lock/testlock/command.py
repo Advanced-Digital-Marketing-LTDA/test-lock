@@ -265,11 +265,9 @@ _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 # What the shell does itself, without a program.
-_BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "let", "local", "readonly", "return", "set",
-             "shift", "test", "true", "typeset", "unset", "wait"}
+_BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "getopts", "let", "local", "readonly", "return",
+             "set", "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
-# Commands that fill the variables they name.
-_FILLERS = {"getopts", "mapfile", "read", "readarray"}
 # The options of read that take the next word. The one after -a is a variable.
 _READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
@@ -349,11 +347,16 @@ def _runs_piped(words):
     return bool(_STDIN & set(ahead)) or all(w.startswith("-") for w in args)
 
 
-def _filled(args):
-    """The variables that read fills in."""
-    while args and args[0].startswith("-"):
-        args = args[2 if _READ_TAKES_NEXT.fullmatch(args[0]) else 1:]
-    return args
+def _filled(command):
+    """The variables that a command of the shell fills in."""
+    program, args = "".join(command[:1]), command[1:]
+    if program == "read":
+        while args and args[0].startswith("-"):
+            args = args[2 if _READ_TAKES_NEXT.fullmatch(args[0]) else 1:]
+        return args
+    if program == "printf" and "".join(args[:1]).startswith("-v"):
+        return [args[0][2:] or "".join(args[1:2])]
+    return {"getopts": args[1:2], "mapfile": args[-1:], "readarray": args[-1:]}.get(program, [])
 
 
 def _testing(text):
@@ -382,12 +385,9 @@ def _testing(text):
         handed = handed or begins > 0 and fed or listing and named
         # A variable that is filled again can hold an option.
         files = files - {w.split("=", 1)[0] for w in words if re.match(r"\w+=", w) and _MAY_BE_OPTION.search(_named(w.split("=", 1)[1], files))}
-        if command[:1] and command[0] in _FILLERS:
-            files = files - set(command[1:])
-        elif command[:1] == ["printf"] and command[1:] and command[1].startswith("-v"):
-            files = files - {command[1][2:], *command[2:3]}
+        files = files - set(_filled(command))
         if begins and (lists or command[:1] == ["read"]):
-            variables = set(command[1:2] if lists else _filled(command[1:]))
+            variables = set(command[1:2] if lists else _filled(command))
             files = files | variables
         if lists:
             depth = int(command[2:3] != ["in"])
