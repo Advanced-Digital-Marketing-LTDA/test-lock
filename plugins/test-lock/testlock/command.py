@@ -263,7 +263,8 @@ _STARTS_NOTHING = {"[", "[[", "basename", "chmod", "cp", "dirname", "echo", "for
                    "readlink", "realpath", "rm", "select", "sha256sum", "touch"}
 _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 # What the shell does itself, without a program.
-_BUILTINS = {"break", "case", "continue", "declare", "exit", "export", "let", "local", "readonly", "return", "set", "shift", "test", "typeset"}
+_BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "let", "local", "readonly", "return", "set",
+             "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
 # The options of read that take the next word. The one after -a is a variable.
 _READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
@@ -379,12 +380,15 @@ def _testing(text):
             if any(_MAY_BE_OPTION.search(_named(w, files - variables)) for w in command[3:]):
                 files = files - variables
         # Naming a test file in a list, or looking into one, is no run, unless the shell fills in a command there.
-        varies = "$" in "".join(command)
+        # A command such as eval fills in what single quotes hold.
+        varies = "$" in "".join(command).translate(_UNQUOTED)
         fills = any("$(" in w or "`" in w for w in words)
-        listed, starts = listed or lists and named, starts or _starts(command, files) or fills
+        # What runs ahead of the list gets its files only around it, or when a loop comes round again.
+        listed = listed or lists and named
+        starts = starts or (listed or bool(loops) or after == "(") and (_starts(command, files) or fills)
         # A command gets a loop's file from a variable, or reads what is piped to the loop.
         runs = ((fed or piped) and _runs_piped(command) or handed and varies and _starts(command, files)
-                or named and (fills or not lists and command[:1] != ["test"]) and not _only_talks(words))
+                or named and (fills or not lists and command[:1] not in (["test"], ["["], ["[["])) and not _only_talks(words))
         looks = bool(marked[start:]) and _reads(marked[start:], targets) and not fills
         # A loop's result is that of its `done`, and its list is no part of it.
         ran = ran or runs and not looks and not lists

@@ -80,7 +80,8 @@ def test_a_loops_result_holds_the_runs_in_it_and_no_earlier_ones(path, name):
 
 # What the shell does itself, and what it writes around other commands.
 BUILTINS = ["case {} in x) echo;; esac", "declare v={}", "exit {}", "export v={}", "let v={}", "local v={}", "readonly v={}", "return {}",
-            "set -- {}", "shift {}", "test -f {}", "typeset v={}", "break {}", "continue {}", "v=({} x)", "v+=({})"]
+            "set -- {}", "shift {}", "test -f {}", "typeset v={}", "break {}", "continue {}", "v=({} x)", "v+=({})",
+            ": {}", "false {}", "true {}", "unset {}", "wait {}", "[ -f {} ]", "[[ -f {} ]]"]
 
 
 @pytest.mark.parametrize("end", ["", " < /dev/null", " < $f", " <<< $f", " 2>&1"])
@@ -92,16 +93,19 @@ def test_a_command_in_a_loop_over_test_files_counts_when_it_can_start_one(end, p
     for body in ("bash", f"bash -c 'echo {name}'", "xargs make", f"for i in {name}; do echo; done; bash"):
         for loop, runs in ((f"for f in {path}", False), (f"ls {path} | while read f", True), (f"ls {path} | for i in {name}", True)):
             assert hidden(f"{loop}; do {body}; done{end}") == runs, (loop, body, end)
-    for body, runs in [(b, False) for b in harmless] + [(f"make {name} $f", True), ("v=; bash $f", True), ("test -n \"$(./$f.test.sh)\"", True)]:
+    for body, runs in [(b, False) for b in harmless] + [(f"make {name} $f", True), ("v=; bash $f", True), ("eval 'bash $f'", True), ("echo 'bash $f' | bash", True), ("test -n \"$(./$f.test.sh)\"", True)]:
         assert hidden(f"for f in {path}; do {body}; done{end}") == runs, (body, end)
     for body in harmless:
         assert hidden(f"for f in {path}; do {body}; bash $f; done{end}"), (body, end)
+    for check in ("test -f {}", "[ -f {} ]", "[[ -f {} ]]"):
+        assert not hidden(f"for i in {name}; do {check.format(path)}; done{end}"), (check, end)
 
 
 # Each runs what the loop over {f} is given, from outside of it or inside a word.
 LEAVING = ["for f in {f}; do echo; done; bash $f", "for f in {f}; do t=$f; done; bash $t", "for f in {f}; do v+=($f); done; bash ${{v[@]}}",
            "for f in {f}; do cat $f > x.sh; done; bash x.sh", "for f in {f}; do cat $f; done > x.sh; bash x.sh", "for f in {f}; do echo \"$(bash $f)\"; done",
-           "select f in {f}; do echo \"`bash $f`\"; done", "{{ for f in {f}; do cat $f; done; }} | bash", "bash <(for f in {f}; do cat $f; done)"]
+           "select f in {f}; do echo \"`bash $f`\"; done", "{{ for f in {f}; do cat $f; done; }} | bash", "bash <(for f in {f}; do cat $f; done)",
+           "while cat x; do bash $f; for f in {f}; do echo; done; done"]
 
 
 @given(path=files, name=names)
@@ -119,6 +123,7 @@ def test_a_test_file_that_can_leave_its_loop_counts(path, name):
     for look in ("cat $f", "sed -n 1p $f", "test -f $f", "find $f | wc -l"):
         assert not starts_tests(f"for f in {path}; do {look}; done | head; wc {name}"), look
     assert not starts_tests(f"cat {path}; for f in {name}; do make $f; done")
+    assert not starts_tests(f"make {name}; for f in {path}; do cat $f; done")
 
 
 @given(path=files, name=names)
