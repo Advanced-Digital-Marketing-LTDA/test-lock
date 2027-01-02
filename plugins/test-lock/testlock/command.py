@@ -268,8 +268,8 @@ _KNOWN = _STARTS_NOTHING | READERS | {"sort", "stat", "tee"}
 _BUILTINS = {":", "break", "case", "continue", "declare", "exit", "export", "false", "getopts", "let", "local", "readonly", "return",
              "set", "shift", "test", "true", "typeset", "unset", "wait"}
 _LOOPS = ("while", "until", "for", "select")
-# The options of read that take the next word. The one after -a is a variable.
-_READ_TAKES_NEXT = re.compile(r"-[ers]*[diNnptu]")
+# The options that take the next word, of what fills the variables it names behind its options. The one after read -a is a variable.
+_FILLS = {"read": r"-[ers]*[diNnptu]", "mapfile": r"-t*[CcdnOsu]", "readarray": r"-t*[CcdnOsu]"}
 # A word of a loop's list that can turn into an option. A variable followed by a slash is a folder.
 _MAY_BE_OPTION = re.compile(r"(?:^[-{])|\$(?!$|\(|\{?\w+\}?/)")
 
@@ -350,13 +350,13 @@ def _runs_piped(words):
 def _filled(command):
     """The variables that a command of the shell fills in."""
     program, args = "".join(command[:1]), command[1:]
-    if program == "read":
+    if program in _FILLS:
         while args and args[0].startswith("-"):
-            args = args[2 if _READ_TAKES_NEXT.fullmatch(args[0]) else 1:]
+            args = args[2 if re.fullmatch(_FILLS[program], args[0]) else 1:]
         return args
     if program == "printf" and "".join(args[:1]).startswith("-v"):
         return [args[0][2:] or "".join(args[1:2])]
-    return {"getopts": args[1:2], "mapfile": args[-1:], "readarray": args[-1:]}.get(program, [])
+    return args[1:2] if program == "getopts" else []
 
 
 def _testing(text):
